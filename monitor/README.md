@@ -68,8 +68,9 @@ smon                 # a real sweep (what cron runs)
 See `monitor.conf.example` for every key. The important ones:
 
 - **Probes**: `SMON_PROBES` (which probes to run)
-- **Notify**: `SMON_NOTIFY` (`ha-push ha-script http-api matrix kuma stdout`), `SMON_FALLBACK_NOTIFY` (tried when
-  primary backends fail — e.g. `matrix` for HA-down scenarios)
+- **Notify**: `SMON_NOTIFY` (`ha-push ha-script ha-announce http-api matrix kuma stdout`), `SMON_FALLBACK_NOTIFY` (tried when
+  a primary backend gets no answer or a non-2xx code, e.g. `matrix` for HA-down scenarios, or, if `SMON_INTERNET_PROBE_URL`
+  is set, when that URL gets no answer, so the fallback also runs when the primary returned 200 but the internet is down)
 - **Alert policy**: `SMON_WARN_SUSTAIN`, `SMON_QUIET_START`/`END` (FAIL and recovery bypass
   quiet hours), `SMON_FAIL_REMIND_SWEEPS` (re-push standing FAIL every N sweeps; 0=never),
   `SMON_ENRICH_FAIL` (1=enrich FAIL with model; 0=ship raw for faster critical alerts),
@@ -91,6 +92,15 @@ skipped, surrounding quotes removed). Either way it reaches curl via a temporary
 A 2xx answer with `delivered`, `deduped` or `held` true is logged as delivered; any other 2xx as accepted.
 Only no answer (timeout, unreachable) or a non-2xx code returns non-zero, so `SMON_FALLBACK_NOTIFY` backends
 (e.g. `ha-push`) are tried only then, never on top of a successful API call.
+
+`ha-announce` speaks the alert title (not the body: no raw logs) on local Home Assistant Assist satellites by
+calling `assist_satellite.announce` on the local HA API, so it works with the internet down. It reuses
+`SMON_HA_URL` and the HA token (`SMON_HA_TOKEN_CMD`) and adds `SMON_HA_ANNOUNCE_ENTITIES` (space-separated
+satellite entity_ids) and `SMON_HA_ANNOUNCE_MAX` (default 160 characters). The message is ASCII-only (emoji
+dropped) and short. Set `SMON_FALLBACK_NOTIFY="ha-announce"` to get a voice call when a primary backend fails. A cloud push relay can
+return 200 locally while the internet is down, so also set `SMON_INTERNET_PROBE_URL` (empty = off): when an alert
+is sent, smon fetches that URL with a 3 s timeout and, if nothing answers, runs the fallback even though the primary
+returned 200. Returns non-zero on a non-2xx answer or missing config.
 
 Probe thresholds themselves (`DISK_WARN_PCT`, `TEMP_WARN_C`, …) live in the probes' own config
 (`~/.config/small-model-skills/config`); smon does not re-implement them.

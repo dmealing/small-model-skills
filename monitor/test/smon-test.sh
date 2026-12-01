@@ -25,7 +25,7 @@ chmod +x "$FAKE"
 trap 'rm -f "$FAKE"; rm -rf "$TMP"' EXIT
 
 # Common env: route everything to a stdout sink we capture, no real network, deterministic.
-run(){ # run one sweep; capture alert output
+run(){ # run one sweep; capture alert output (default never-quiet so results do not depend on the clock)
   SMON_CONFIG=/dev/null \
   SMON_PROBES="zz-faketest" \
   SMON_NOTIFY="stdout" \
@@ -34,7 +34,7 @@ run(){ # run one sweep; capture alert output
   SMON_LOG="$TMP/smon.log" \
   SMON_HOST="testhost" \
   SMON_WARN_SUSTAIN="${WARN_SUSTAIN:-2}" \
-  SMON_QUIET_START="${QS:-23}" SMON_QUIET_END="${QE:-7}" \
+  SMON_QUIET_START="${QS:-0}" SMON_QUIET_END="${QE:-0}" \
   "$SMON" 2>/dev/null
 }
 
