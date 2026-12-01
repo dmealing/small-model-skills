@@ -23,15 +23,16 @@ while [ $# -gt 0 ]; do
   shift
 done
 case "$url" in
+  http://probe.invalid/*) echo "PROBE" >> "$FAKE_SINK"; [ "${FAKE_PROBE_DOWN:-0}" = 1 ] && exit 28; exit 0 ;;
   */api/services/assist_satellite/announce) echo "ANNOUNCE $auth $(printf '%s' "$data" | jq -c .)" >> "$FAKE_SINK"; printf '%s' "${FAKE_ANN_CODE:-200}" ;;
   *) echo "OTHER $url" >> "$FAKE_SINK"; printf '%s' "${FAKE_OTHER_CODE:-200}" ;;
 esac
 STUB
 chmod +x "$TMP/stub/curl"
 
-run(){ # <notify> <fallback> <entities> [announce_code] [other_code]
+run(){ # <notify> <fallback> <entities> [announce_code] [other_code]; env: SMON_INTERNET_PROBE_URL, FAKE_PROBE_DOWN
   : > "$SINK"; : > "$TMP/smon.log"
-  env PATH="$TMP/stub:$PATH" FAKE_SINK="$SINK" FAKE_ANN_CODE="${4:-200}" FAKE_OTHER_CODE="${5:-200}" \
+  env PATH="$TMP/stub:$PATH" FAKE_SINK="$SINK" FAKE_ANN_CODE="${4:-200}" FAKE_OTHER_CODE="${5:-200}" FAKE_PROBE_DOWN="${FAKE_PROBE_DOWN:-0}" \
     SMOLS_CONFIG=/dev/null SMON_CONFIG=/dev/null SMON_STATE_DIR="$TMP/state" SMON_LOG="$TMP/smon.log" \
     SMON_QUIET_START=0 SMON_QUIET_END=0 SMON_HOST=testhost SMON_BRAIN=none \
     SMON_NOTIFY="$1" SMON_FALLBACK_NOTIFY="$2" \
@@ -64,6 +65,15 @@ has "announce used after failure" 'ANNOUNCE' "$out"
 echo "=== fallback: healthy primary, no announce ==="
 out="$(run ha-push ha-announce "assist_satellite.one" 200 200)"
 check "announce not called" "0" "$(grep -c ANNOUNCE <<<"$out")"
+
+echo "=== internet probe ==="
+out="$(SMON_INTERNET_PROBE_URL=http://probe.invalid/ FAKE_PROBE_DOWN=1 run ha-push ha-announce "assist_satellite.one" 200 200)"
+has "internet down, primary 200: announce used" 'ANNOUNCE' "$out"
+out="$(SMON_INTERNET_PROBE_URL=http://probe.invalid/ FAKE_PROBE_DOWN=0 run ha-push ha-announce "assist_satellite.one" 200 200)"
+has "internet up: probe ran" 'PROBE' "$out"
+check "internet up, primary 200: announce not called" "0" "$(grep -c ANNOUNCE <<<"$out")"
+out="$(FAKE_PROBE_DOWN=1 run ha-push ha-announce "assist_satellite.one" 200 200)"
+check "probe unset: no probe, no announce" "0" "$(grep -cE 'PROBE|ANNOUNCE' <<<"$out")"
 
 echo "=== failures ==="
 out="$(run ha-announce "" "assist_satellite.one" 500)"

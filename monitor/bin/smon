@@ -53,6 +53,7 @@ SMON_CONFIG="${SMON_CONFIG:-$HOME/.config/small-model-skills/monitor.conf}"
 : "${SMON_DIGEST_HOUR:=}"                   # hour (0-23) to push a once-daily status digest (blank = off)
 : "${SMON_ENRICH_FAIL:=0}"                  # 1 = also enrich FAIL messages; 0 = ship FAIL raw (no model wait)
 : "${SMON_FALLBACK_NOTIFY:=}"              # backends to try ONLY when a primary backend fails (e.g. "ha-script")
+: "${SMON_INTERNET_PROBE_URL:=}"           # optional: URL fetched (3s) when an alert is sent; no answer = internet down = also run the fallback
 : "${SMON_NOTIFY_API_URL:=}"               # http-api backend: POST {message, source} JSON here
 : "${SMON_NOTIFY_API_KEY_FILE:=}"          # http-api: 0600 file with the X-API-Key value (bare, or NAME=value)
 : "${SMON_NOTIFY_API_KEY_ENV:=}"           # http-api: NAME of an env var holding the key (tried before the file)
@@ -111,10 +112,16 @@ notify_send(){
   for b in $SMON_NOTIFY; do
     _notify_one "$b" "$status" "$title" "$body" "$kind" "$probe" || any_transport_failed=1
   done
-  # If a primary backend's transport failed (e.g. HA down = the very infra we monitor), try the
-  # fallback backends so a real alert still gets out through a different path.
+  # If a primary backend's transport failed (e.g. HA down = the very infra we monitor), or the
+  # optional internet probe gets no answer (a cloud push relay can accept locally and drop the
+  # alert), try the fallback backends so a real alert still gets out through a different path.
+  if [ "$any_transport_failed" = 0 ] && [ -n "$SMON_INTERNET_PROBE_URL" ] && [ -n "$SMON_FALLBACK_NOTIFY" ] \
+     && ! curl -s -o /dev/null -m 3 "$SMON_INTERNET_PROBE_URL"; then
+    any_transport_failed=1
+    log "internet probe failed ($SMON_INTERNET_PROBE_URL)"
+  fi
   if [ "$any_transport_failed" = 1 ] && [ -n "$SMON_FALLBACK_NOTIFY" ]; then
-    log "primary notify failed — trying fallback: $SMON_FALLBACK_NOTIFY"
+    log "primary notify failed or internet down — trying fallback: $SMON_FALLBACK_NOTIFY"
     for b in $SMON_FALLBACK_NOTIFY; do _notify_one "$b" "$status" "$title" "$body" "$kind" "$probe" || true; done
   fi
   return 0   # the alert was attempted (the caller treats "attempted" as dispatched for state)

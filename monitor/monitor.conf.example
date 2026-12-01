@@ -45,7 +45,10 @@ SMON_KUMA_PUSH_URL=          # http://<kuma-host>:3001/api/push/<token>   (a mis
 # --- Fallback + Matrix notify (optional) ---
 # When a primary backend fails (e.g. Home Assistant itself is down — the infra smon monitors),
 # try these backends so a real alert still gets out a different way. 'matrix' rides different infra.
-SMON_FALLBACK_NOTIFY=        # e.g. "ha-announce" (local voice, internet-independent), "matrix" or "stdout"  (tried only when a primary backend fails)
+# The fallback runs when a primary backend gets no answer or a non-2xx code, or (only if
+# SMON_INTERNET_PROBE_URL is set) when the internet is unreachable even though the primary returned 200.
+SMON_FALLBACK_NOTIFY=        # e.g. "ha-announce" (local voice, internet-independent), "matrix" or "stdout"
+SMON_INTERNET_PROBE_URL=     # off when empty; e.g. https://probe.example.com/ — checked (3s curl) only when an alert is sent; any HTTP answer = up
 # Matrix client-server API (used by the 'matrix' backend, primary or fallback):
 SMON_MATRIX_URL=             # homeserver base, e.g. http://<matrix-host>:8008
 SMON_MATRIX_ROOM=            # room id, e.g. !abc123:example.org
