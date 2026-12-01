@@ -14,7 +14,7 @@ SMON_PROBES="sys-diag disk-report log-triage runaway-hunter"
 SMON_BRAIN=none
 
 # Notify backends (space-separated): ha-push (Home Assistant mobile push), ha-script (Home Assistant
-# script fan-out), http-api (a JSON notify API), matrix, kuma (heartbeat), stdout.
+# script fan-out), ha-announce (local HA voice announce), http-api (a JSON notify API), matrix, kuma (heartbeat), stdout.
 SMON_NOTIFY="stdout"
 
 # --- Home Assistant mobile push (when SMON_NOTIFY includes ha-push) ---
@@ -23,6 +23,12 @@ SMON_HA_TARGET=              # notify service, e.g. notify.mobile_app_<your_devi
 # Provide the token WITHOUT putting it in this file where possible — a command that prints it:
 SMON_HA_TOKEN_CMD=           # e.g. cat ~/.config/smon/ha.token   (or an op-get call)
 # SMON_HA_TOKEN=             # (discouraged) inline token fallback
+
+# --- Home Assistant voice announce (when SMON_NOTIFY or SMON_FALLBACK_NOTIFY includes ha-announce) ---
+# Speaks a short line (the alert title) on local Assist satellites via the LOCAL HA API, so alerts still
+# reach the house when the internet is down. Reuses SMON_HA_URL and the token above.
+SMON_HA_ANNOUNCE_ENTITIES=   # space-separated, e.g. "assist_satellite.<kitchen> assist_satellite.<office>"
+# SMON_HA_ANNOUNCE_MAX=160   # max characters spoken
 
 # --- JSON notify API (when SMON_NOTIFY includes http-api) ---
 # POSTs {"message": "<title>\n<body>\n(<UTC time>)", "source": "<label>"} with an X-API-Key header.
@@ -39,7 +45,7 @@ SMON_KUMA_PUSH_URL=          # http://<kuma-host>:3001/api/push/<token>   (a mis
 # --- Fallback + Matrix notify (optional) ---
 # When a primary backend fails (e.g. Home Assistant itself is down — the infra smon monitors),
 # try these backends so a real alert still gets out a different way. 'matrix' rides different infra.
-SMON_FALLBACK_NOTIFY=        # e.g. "matrix" or "stdout"  (tried only when a primary backend fails)
+SMON_FALLBACK_NOTIFY=        # e.g. "ha-announce" (local voice, internet-independent), "matrix" or "stdout"  (tried only when a primary backend fails)
 # Matrix client-server API (used by the 'matrix' backend, primary or fallback):
 SMON_MATRIX_URL=             # homeserver base, e.g. http://<matrix-host>:8008
 SMON_MATRIX_ROOM=            # room id, e.g. !abc123:example.org

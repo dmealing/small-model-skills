@@ -34,12 +34,14 @@ SMON_CONFIG="${SMON_CONFIG:-$HOME/.config/small-model-skills/monitor.conf}"
 
 : "${SMON_PROBES:=sys-diag disk-report log-triage runaway-hunter}"
 : "${SMON_BRAIN:=none}"                    # glm | local | none  (enrichment engine)
-: "${SMON_NOTIFY:=stdout}"                 # space-separated: ha-push ha-script http-api matrix kuma stdout
+: "${SMON_NOTIFY:=stdout}"                 # space-separated: ha-push ha-script ha-announce http-api matrix kuma stdout
 : "${SMON_HA_URL:=}"
 : "${SMON_HA_TOKEN:=}"                      # or set SMON_HA_TOKEN_CMD to fetch it
 : "${SMON_HA_TOKEN_CMD:=}"
 : "${SMON_HA_TARGET:=}"                     # e.g. notify.mobile_app_<device>  (ha-push backend)
 : "${SMON_HA_SCRIPT:=smon_notify}"          # HA script object_id the ha-script backend calls (severity-aware fan-out)
+: "${SMON_HA_ANNOUNCE_ENTITIES:=}"          # ha-announce backend: space-separated assist_satellite entity_ids to speak on
+: "${SMON_HA_ANNOUNCE_MAX:=160}"            # ha-announce: max characters of the spoken message
 : "${SMON_KUMA_PUSH_URL:=}"
 : "${SMON_QUIET_START:=23}"
 : "${SMON_QUIET_END:=7}"
@@ -127,6 +129,7 @@ _notify_one(){
     stdout)    printf '[smon %s] %s\n  %s\n' "$status" "$title" "$body"; return 0 ;;
     ha-push)   notify_ha "$title" "$body" ;;   # returns non-zero on HTTP failure
     ha-script) notify_ha_script "$kind" "$probe" "$title" "$body" ;;  # severity-aware HA fan-out
+    ha-announce) notify_ha_announce "$title" ;;  # LOCAL voice announce; no internet needed
     matrix)    notify_matrix "$title" "$body" ;;
     http-api)  notify_api "$title" "$body" ;;   # returns non-zero only if unreachable or non-2xx
     kuma)      return 0 ;;  # kuma is a heartbeat, not an alert channel — handled at sweep end
@@ -169,6 +172,34 @@ notify_ha_script(){
     --data "$(ha_script_payload "$severity" "$probe" "$SMON_HOST" "$title" "$body" "$tag")" 2>/dev/null)
   case "$code" in 200|201) log "ha-script ok: $title"; return 0 ;;
     *) log "ha-script FAILED (HTTP $code): $title"; return 1 ;; esac
+}
+
+# ha_announce_message <title> -> a short speakable line on stdout: emoji/non-ASCII dropped, whitespace
+# squeezed, cut to SMON_HA_ANNOUNCE_MAX. Title only (never the body), so no raw logs get read aloud.
+ha_announce_message(){
+  printf '%s' "$1" | tr -cd '\11\12\15\40-\176' | tr '\n\t' '  ' | tr -s ' ' | sed 's/^ //; s/ $//' \
+    | cut -c1-"$SMON_HA_ANNOUNCE_MAX" | sed 's/ $//'
+}
+
+# notify_ha_announce <title> — speak the title on the local Home Assistant voice satellite(s) via
+# assist_satellite.announce over the LOCAL HA API, so it works with the internet down (the intended
+# SMON_FALLBACK_NOTIFY). Config: SMON_HA_URL, token, SMON_HA_ANNOUNCE_ENTITIES. Returns 0 on 2xx.
+notify_ha_announce(){
+  local title="$1" tok url code msg ents
+  tok="$(ha_token)"
+  # shellcheck disable=SC2086
+  ents="$(printf '%s\n' $SMON_HA_ANNOUNCE_ENTITIES)"
+  [ -n "$SMON_HA_URL" ] && [ -n "$SMON_HA_ANNOUNCE_ENTITIES" ] && [ -n "$tok" ] || {
+    log "ha-announce skipped (missing SMON_HA_URL / SMON_HA_ANNOUNCE_ENTITIES / token)"; return 1; }
+  msg="$(ha_announce_message "$title")"
+  [ -n "$msg" ] || msg="smon alert on $SMON_HOST"
+  url="${SMON_HA_URL%/}/api/services/assist_satellite/announce"
+  code=$(curl -s -m 20 -o /dev/null -w '%{http_code}' -X POST "$url" \
+    -H "Authorization: Bearer $tok" -H "Content-Type: application/json" \
+    --data "$(jq -n --arg message "$msg" --arg ents "$ents" \
+      '{entity_id:($ents|split("\n")|map(select(length>0))), message:$message}')" 2>/dev/null)
+  case "$code" in 200|201) log "ha-announce ok: $msg"; return 0 ;;
+    *) log "ha-announce FAILED (HTTP $code): $msg"; return 1 ;; esac
 }
 
 # notify_matrix — post to a Matrix room via the client-server API. Config: SMON_MATRIX_URL
