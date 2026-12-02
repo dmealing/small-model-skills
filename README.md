@@ -88,7 +88,7 @@ portability bugs the macOS port surfaced along the way.
 | Skill | Answers |
 |---|---|
 | `file-search` | where's that file? find by name or content (`find-files`; ripgrep/fd, falls back to grep/find) |
-| `web-search` | live web search (`web-search`) through your search gateway's Brave endpoints (paid per query, no fallback); for sessions where the built-in WebSearch is unavailable or returns nothing. Set `WEB_SEARCH_*` in the config; `SMOLS_GLOBAL_SKILLS="web-search"` keeps it in normal `claude` sessions under the local skill scope |
+| `web-search` | live web search (`web-search`) through your search gateway's Brave endpoints (paid per query, no fallback); use it instead of the built-in WebSearch. Set `WEB_SEARCH_*` in the config; see `config.example` for `SMOLS_GLOBAL_SKILLS` |
 
 **Offline-dev** (the plane case):
 | Skill | Does |
