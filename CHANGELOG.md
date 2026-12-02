@@ -14,7 +14,9 @@ All notable changes to this project are documented here. The format is based on
   Each flag reads `GET /v1/endpoints` first and calls, once each, only the endpoints this caller may call and the
   gateway serves (`FAIL NOT_OFFERED` when none is); with no query it lists them. The gateway enforces each
   source's rate and quota limits (HTTP 429, `provider_rate` or `provider_budget`); a throttled or failed source is
-  named in the verdict and never retried. The skill lists these sources, when to use them and their query limits.
+  named in the verdict and never retried. A flag with several sources (not `--archive`) calls them concurrently, and
+  `web-search` waits 70 s for the slow `loc.search` (25 s for every other call). The skill lists these sources, when
+  to use them and their query limits.
 - **`web-search endpoints` and `web-search --endpoint <id>`** — `endpoints` lists what this caller may call from
   the gateway's `GET /v1/endpoints`: free or paid per call, whether the results may be stored (terms class A),
   whether the gateway serves it yet, and its route. `--endpoint <id>` calls any gateway endpoint
