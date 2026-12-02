@@ -7,11 +7,13 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
-- **`web-search` skill + wrapper** — live web search through a search gateway (`WEB_SEARCH_GATEWAY_URL`), falling
-  back to a local SearXNG (`WEB_SEARCH_SEARXNG_URL`, default `http://127.0.0.1:8888`). The token comes from a
-  secrets runner prefix (`WEB_SEARCH_TOKEN_RUNNER` + `WEB_SEARCH_TOKEN_VAR`) or a command
-  (`WEB_SEARCH_TOKEN_CMD`), reaches curl on stdin only, and is never printed. `--brave`, `--news` and `--context`
-  use the gateway's paid endpoints. Ends on a verdict (`OK RESULTS`, `WARN FALLBACK`, `WARN NO_RESULTS`,
+- **`SMOLS_GLOBAL_SKILLS`** — config line (or env) naming skills that `install.sh` also installs in
+  `~/.claude/skills` under the local skill scope, instead of scrubbing them, e.g. `SMOLS_GLOBAL_SKILLS="web-search"`.
+- **`web-search` skill + wrapper** — live web search through a search gateway (`WEB_SEARCH_GATEWAY_URL`), Brave
+  web search (`brave/web`) by default; `--news` and `--context` use the gateway's other Brave endpoints, `--brave`
+  is an alias of the default. Every query is a paid Brave call; there is no SearXNG search and no fallback. The
+  token comes from a secrets runner prefix (`WEB_SEARCH_TOKEN_RUNNER` + `WEB_SEARCH_TOKEN_VAR`) or a command
+  (`WEB_SEARCH_TOKEN_CMD`), reaches curl on stdin only, and is never printed. Ends on a verdict (`OK RESULTS`,
   `FAIL SEARCH_DOWN`, `FAIL NO_GATEWAY`, `FAIL PROBE_FAILED`). Test: `test/web-search-test.sh`.
 - **`claude-local` settings overlay** — `install.sh` deep-merges `~/.config/small-model-skills/settings.overlay.json`
   over the `settings.json` it copies into the curated home, then runs an optional `settings.overlay.jq` filter, so

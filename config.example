@@ -39,6 +39,9 @@ LOCAL_MODEL_DEFAULT=qwen3-coder-cc # model claude-local uses with no arg. Any ca
 # install.sh), which also means your global ~/.claude context does not load. Uncomment to opt out and use
 # your full ~/.claude config instead. See docs/tuning-local-models.md.
 # SMOLS_CURATED_SKILLS=0
+# Skills install.sh also puts in ~/.claude/skills when the skill scope is local (space-separated), so normal
+# `claude` sessions get them too, e.g. web-search:
+# SMOLS_GLOBAL_SKILLS="web-search"
 
 # Ollama tuning for claude-local (blank = Claude Code's defaults):
 # LOCAL_CC_MAX_CONTEXT=60000        # CLAUDE_CODE_MAX_CONTEXT_TOKENS; keep it BELOW the model's num_ctx or Ollama
@@ -151,18 +154,16 @@ SEARCH_MAX=20           # cap results per section (names / contents)
 # SEARCH_CONTENT_TIMEOUT=20 # seconds before the file-CONTENT search is cut off
 
 # --- Web search (web-search skill) ---
-# A search gateway with /v1/searxng/search and /v1/brave/{web,news,context} endpoints. Blank = local SearXNG only.
+# A search gateway with /v1/brave/{web,news,context} endpoints. Every query is a paid Brave call. Blank = no web search.
 # WEB_SEARCH_GATEWAY_URL=           # gateway base URL, e.g. https://search.example.internal
 # The token is kept out of this file. Give ONE of these two ways to get it (names below are examples):
 # WEB_SEARCH_TOKEN_RUNNER=          # a secrets runner prefix: it runs the command after it with the token in its
 #                                   #   environment, e.g. 'op run --env-file=$HOME/.config/search.env --' or
-#                                   #   'infisical run --env=dev --'. Only the gateway request runs under it, so
-#                                   #   a keystore that does not answer still leaves the local fallback.
+#                                   #   'infisical run --env=dev --'. Only the gateway request runs under it.
 # WEB_SEARCH_TOKEN_VAR=SEARCH_API_TOKEN   # the variable that runner sets
 # WEB_SEARCH_TOKEN_CMD=             # or: a command (run via bash -c) printing the bare token on one line,
 #                                   #   e.g. WEB_SEARCH_TOKEN_CMD='my-secrets get SEARCH_API_TOKEN'
 # WEB_SEARCH_AGENT=small-model-skills   # X-Search-Agent header (lets the gateway count usage per caller)
-# WEB_SEARCH_SEARXNG_URL=http://127.0.0.1:8888   # local SearXNG fallback; set it blank to disable the fallback
 
 # --- Disk report (disk-report skill) ---
 # SMOLS_DU_TIMEOUT=20       # seconds to spend sizing the biggest dirs one level under the fullest filesystem

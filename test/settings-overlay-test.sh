@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # install.sh settings-overlay test — runs install.sh against a throwaway HOME (under $DEV_SCRATCH when set)
-# and checks that the overlay in ~/.config/small-model-skills is merged over the copied settings.json.
+# and checks that the overlay in ~/.config/small-model-skills is merged over the copied settings.json, and that
+# SMOLS_GLOBAL_SKILLS keeps the listed skills in ~/.claude/skills under the local scope.
 # Never touches the real ~/.claude or cc-home. Needs jq.
 set -uo pipefail
 REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
@@ -26,6 +27,16 @@ echo "install.sh settings overlay"
 install
 check "no overlay: plain copy" "$(jq -S . "$H/.claude/settings.json")" "$(jq -S . "$S")"
 check "web-search skill installed in cc-home" "yes" "$([ -f "$CFGD/cc-home/skills/web-search/SKILL.md" ] && echo yes)"
+check "local scope: web-search kept out of ~/.claude/skills" "no" "$([ -e "$H/.claude/skills/web-search" ] && echo yes || echo no)"
+echo 'SMOLS_GLOBAL_SKILLS="web-search"   # all sessions' >> "$CFGD/config"
+install
+check "SMOLS_GLOBAL_SKILLS: real copy in ~/.claude/skills" "yes" "$([ -f "$H/.claude/skills/web-search/SKILL.md" ] && [ ! -L "$H/.claude/skills/web-search" ] && echo yes)"
+check "SMOLS_GLOBAL_SKILLS: cc-home symlinks to it" "$H/.claude/skills/web-search" "$(readlink "$CFGD/cc-home/skills/web-search")"
+check "SMOLS_GLOBAL_SKILLS: other skills stay local" "no" "$([ -e "$H/.claude/skills/disk-report" ] && echo yes || echo no)"
+check "SMOLS_GLOBAL_SKILLS: scope stays local" "local" "$(cat "$CFGD/cc-home/.skills-scope")"
+sed -i '/^SMOLS_GLOBAL_SKILLS=/d' "$CFGD/config"
+install
+check "SMOLS_GLOBAL_SKILLS removed: scrubbed again" "no/yes" "$([ -e "$H/.claude/skills/web-search" ] && echo yes || echo no)/$([ -d "$CFGD/cc-home/skills/web-search" ] && [ ! -L "$CFGD/cc-home/skills/web-search" ] && echo yes)"
 
 cp "$REPO/settings.overlay.example.json" "$CFGD/settings.overlay.json"
 jq '. + {model: null, env: {B: "2"}}' "$CFGD/settings.overlay.json" > "$TMP/ov" && mv "$TMP/ov" "$CFGD/settings.overlay.json"
