@@ -19,7 +19,8 @@
 #                  stopping at the first that finds one (the query is the url; https:// is added when missing)
 #   A group flag reads GET /v1/endpoints first and calls, once each, only the group's endpoints this caller may
 #   call and the gateway serves; with no query it lists them. FAIL NOT_OFFERED when none is.
-#   --records calls its sources concurrently, so a slow loc.search cannot hold back the fast ones.
+#   --records, --court and --gov call their sources concurrently (the output keeps source order), so a slow
+#   loc.search cannot hold back the fast ones; --archive is sequential.
 #   The client waits 25 s per call, but 70 s for a slow source (loc.search: loc.gov takes 33-36 s and the
 #   gateway waits up to 60 s); see SLOW_TIMEOUTS below.
 #   The gateway is the throttle: it enforces each source's rate and quota limits and refuses with HTTP 429
@@ -204,7 +205,6 @@ run_group(){
     smols_help "Run 'web-search endpoints' to see what this caller may call"; exit 1
   fi
   [ -z "$n_set" ] || extra_n="max_results=$n&"
-  local fetch_url
   fetch_url(){ echo "$GW/v1/${1/./\/}?$param=$(uri "$val")&${extra_n}format=toon"; }
   # Rate protection stays with the gateway: it refuses over-limit calls with HTTP 429, which shows up as REFUSED.
   local dir="" i=0 p
