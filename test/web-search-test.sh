@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # web-search test — runs bin/web-search against a stub curl (no network) and checks gateway use, the
-# Brave default, the endpoints listing, the --endpoint pass-through, the token path (stdin only, never argv or output), no SearXNG fallback, and the verdicts.
+# Brave default, the endpoints listing, the --endpoint pass-through, the --records/--court/--gov/--archive groups, the token path (stdin only, never argv or output), no SearXNG fallback, and the verdicts.
 # Fake values only.
 set -uo pipefail
 REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
@@ -23,7 +23,9 @@ case "$url" in
     if [ "$STUB_GW" = 200 ]; then printf '%s\n200' "${STUB_ENDPOINTS:-{\"caller\":\"agents\",\"endpoints\":[]\}}"
     else printf '\n%s' "$STUB_GW"; fi ;;
   *"/v1/"*) cat >> "$STUB_LOG.stdin"
-    if [ "$STUB_GW" = 200 ]; then printf 'results[1]{title,host,snippet,url}:\n  Gw hit,example.org,snip,https://example.org\n200'
+    if [ -n "${STUB_EMPTY:-}" ] && [[ "$url" == *"$STUB_EMPTY"* ]]; then printf 'status: ok\nresults: 0 results\n200'
+    elif [ -n "${STUB_429:-}" ] && [[ "$url" == *"$STUB_429"* ]]; then printf 'error:\n  code: rate_limited\n  message: quota reached\n429'
+    elif [ "$STUB_GW" = 200 ]; then printf 'results[1]{title,host,snippet,url}:\n  Gw hit,example.org,snip,https://example.org\n200'
     elif [ "$STUB_GW" = 400 ]; then printf 'error:\n  code: invalid_request\n  message: unknown parameter zz\n400'
     elif [ "$STUB_GW" = 403 ]; then printf 'error:\n  code: forbidden\n  message: caller agents may not call nara.search\n403'
     else printf '\n%s' "$STUB_GW"; fi ;;
@@ -133,6 +135,59 @@ run 200 https://gw.example --endpoint nara.search --arg novalue "x"
 check "bad --arg: usage exit 2" "2" "$RC"
 run 200 https://gw.example --endpoint nara.search
 check "--endpoint with no query or --arg: usage exit 2" "2" "$RC"
+
+echo "web-search groups"
+GRP='{"caller":"agents","endpoints":[
+ {"id":"nara.search","served":true,"terms":"C","usd_per_call":0},
+ {"id":"loc.search","served":true,"terms":"A","usd_per_call":0},
+ {"id":"openarch.search","served":false,"reason":"no adapter yet","terms":"A","usd_per_call":0},
+ {"id":"wikidata.entity","served":true,"terms":"A","usd_per_call":0},
+ {"id":"wikidata.sparql","served":true,"terms":"A","usd_per_call":0},
+ {"id":"courtlistener.search","served":true,"terms":"B","usd_per_call":0},
+ {"id":"wayback.lookup","served":true,"terms":"A","usd_per_call":0},
+ {"id":"arquivo.lookup","served":true,"terms":"B","usd_per_call":0},
+ {"id":"archivetoday.lookup","served":true,"terms":"B","usd_per_call":0}]}'
+calls(){ grep -o '/v1/[a-z]*/[a-z]*?[^ ]*' "$TMP/log.argv" | grep -v '^/v1/endpoints' | sed 's/?.*//' | paste -sd' ' -; }
+STUB_ENDPOINTS="$GRP" run 200 https://gw.example --records "homestead act"
+check "--records: OK RESULTS" "OK RESULTS/0" "$(verdict)/$RC"
+check "--records reads GET /v1/endpoints first" "yes" "$(head -n1 "$TMP/log.argv" | grep -q '/v1/endpoints$' && echo yes)"
+check "--records calls only the served catalogue searches, once each" "/v1/nara/search /v1/loc/search" "$(calls)"
+check "--records sends the query as q, no forced count" "yes" "$(grep -q '/v1/loc/search?q=homestead%20act&format=toon$' "$TMP/log.argv" && echo yes)"
+check "--records: token sent on stdin for every call" "3" "$(grep -c 'Authorization: Bearer fake-tok-123' "$TMP/log.stdin")"
+check "--records labels each block" "yes" "$(grep -q '^== nara.search$' <<<"$OUT" && grep -q '^== loc.search$' <<<"$OUT" && echo yes)"
+STUB_ENDPOINTS="$GRP" run 200 https://gw.example --records -n 4 "Q42,Q1339"
+check "--records with Wikidata ids goes to wikidata.entity only" "/v1/wikidata/entity" "$(calls)"
+check "--records passes -n" "yes" "$(grep -q '/v1/wikidata/entity?q=Q42%2CQ1339&max_results=4&format=toon$' "$TMP/log.argv" && echo yes)"
+STUB_ENDPOINTS="$GRP" run 200 https://gw.example --records "SELECT ?dob WHERE { wd:Q42 wdt:P569 ?dob }"
+check "--records with SPARQL goes to wikidata.sparql only" "/v1/wikidata/sparql" "$(calls)"
+STUB_ENDPOINTS="$GRP" STUB_429=nara/search run 200 https://gw.example --records "x"
+check "--records, one source throttled: still OK, names it" "OK RESULTS/0/yes" "$(verdict)/$RC/$(grep -q 'failed: nara.search' <<<"$OUT" && echo yes)"
+check "--records, throttled: gateway's reason shown, no retry" "yes/1" "$(grep -q 'quota reached' <<<"$OUT" && echo yes)/$(grep -c '/v1/nara/search' "$TMP/log.argv")"
+STUB_ENDPOINTS="$GRP" STUB_429=/v1/ run 200 https://gw.example --court "fair use"
+check "--court, refused: FAIL REFUSED" "FAIL REFUSED/1" "$(verdict)/$RC"
+STUB_ENDPOINTS="$GRP" run 200 https://gw.example --court "fair use"
+check "--court calls courtlistener.search" "/v1/courtlistener/search" "$(calls)"
+STUB_ENDPOINTS="$GRP" run 200 https://gw.example --gov "tariff refund"
+check "--gov not offered: FAIL NOT_OFFERED, nothing searched" "FAIL NOT_OFFERED/1/" "$(verdict)/$RC/$(calls)"
+STUB_ENDPOINTS="$GRP" run 200 https://gw.example --archive "example.org/page"
+check "--archive stops at the first rung with a copy" "/v1/wayback/lookup" "$(calls)"
+check "--archive sends the url, https added" "yes" "$(grep -q '/v1/wayback/lookup?url=https%3A%2F%2Fexample.org%2Fpage&format=toon$' "$TMP/log.argv" && echo yes)"
+STUB_ENDPOINTS="$GRP" STUB_EMPTY=wayback run 200 https://gw.example --archive "http://example.org/"
+check "--archive goes on when a rung has no copy" "/v1/wayback/lookup /v1/arquivo/lookup" "$(calls)"
+check "--archive keeps an http url as given" "yes" "$(grep -q 'url=http%3A%2F%2Fexample.org%2F&' "$TMP/log.argv" && echo yes)"
+STUB_ENDPOINTS="$GRP" run 200 https://gw.example --records
+check "--records with no query lists its endpoints" "OK ENDPOINTS/0" "$(verdict)/$RC"
+check "group listing keeps only the group's rows" "yes/no" "$(grep -q '^endpoints\[5\]' <<<"$OUT" && echo yes)/$(grep -q courtlistener <<<"$OUT" && echo yes || echo no)"
+run 000 https://gw.example --endpoint loc.search "x"
+check "no answer in time: said plainly, not 'answered 000'" "yes/no" "$(grep -q 'no answer for loc/search within 25s' <<<"$OUT" && echo yes)/$(grep -q 'answered 000' <<<"$OUT" && echo yes || echo no)"
+run 502 https://gw.example --court "x"
+check "--court, gateway down: FAIL SEARCH_DOWN" "FAIL SEARCH_DOWN/1" "$(verdict)/$RC"
+run 200 https://gw.example --court --records "x"
+check "two group flags: usage exit 2" "2" "$RC"
+run 200 https://gw.example --court --endpoint nara.search "x"
+check "group flag with --endpoint: usage exit 2" "2" "$RC"
+run 200 https://gw.example --court --fresh w "x"
+check "group flag with --fresh: usage exit 2" "2" "$RC"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
