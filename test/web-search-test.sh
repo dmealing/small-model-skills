@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # web-search test — runs bin/web-search against a stub curl (no network) and checks gateway use, the
-# Brave default, the token path (stdin only, never argv or output), no SearXNG fallback, and the verdicts.
+# Brave default, the endpoints listing, the --endpoint pass-through, the token path (stdin only, never argv or output), no SearXNG fallback, and the verdicts.
 # Fake values only.
 set -uo pipefail
 REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
@@ -19,8 +19,13 @@ cat > "$TMP/bin/curl" <<'STUB'
 printf '%s\n' "$*" >> "$STUB_LOG.argv"
 url="${*: -1}"
 case "$url" in
+  *"/v1/endpoints"*) cat >> "$STUB_LOG.stdin"
+    if [ "$STUB_GW" = 200 ]; then printf '%s\n200' "${STUB_ENDPOINTS:-{\"caller\":\"agents\",\"endpoints\":[]\}}"
+    else printf '\n%s' "$STUB_GW"; fi ;;
   *"/v1/"*) cat >> "$STUB_LOG.stdin"
     if [ "$STUB_GW" = 200 ]; then printf 'results[1]{title,host,snippet,url}:\n  Gw hit,example.org,snip,https://example.org\n200'
+    elif [ "$STUB_GW" = 400 ]; then printf 'error:\n  code: invalid_request\n  message: unknown parameter zz\n400'
+    elif [ "$STUB_GW" = 403 ]; then printf 'error:\n  code: forbidden\n  message: caller agents may not call nara.search\n403'
     else printf '\n%s' "$STUB_GW"; fi ;;
   *) printf '{"results":[{"title":"Local hit","url":"https://example.net","content":"x"}]}' ;;
 esac
@@ -79,6 +84,55 @@ run 200 "" --fresh q "x"
 check "bad --fresh: usage exit 2" "2" "$RC"
 run 200 ""
 check "no query: usage exit 2" "2" "$RC"
+
+echo "web-search endpoints"
+EPS='{"caller":"agents","endpoints":[
+ {"id":"brave.web","served":true,"reason":null,"terms":"C","usd_per_call":0.005},
+ {"id":"wiki.page","served":true,"reason":null,"terms":"A","usd_per_call":0},
+ {"id":"nara.search","served":false,"reason":"no adapter yet, phase 2","terms":"C","usd_per_call":0}]}'
+STUB_ENDPOINTS="$EPS" run 200 https://gw.example endpoints
+check "listing: OK ENDPOINTS" "OK ENDPOINTS/0" "$(verdict)/$RC"
+check "listing calls GET /v1/endpoints" "yes" "$(grep -q 'https://gw.example/v1/endpoints$' "$TMP/log.argv" && echo yes)"
+check "listing: token sent on stdin" "yes" "$(grep -q 'Authorization: Bearer fake-tok-123' "$TMP/log.stdin" && echo yes)"
+check "listing names the caller" "yes" "$(grep -q '^caller: agents$' <<<"$OUT" && echo yes)"
+check "listing header counts rows" "yes" "$(grep -q '^endpoints\[3\]{id,cost,store,served,route}:$' <<<"$OUT" && echo yes)"
+check "paid endpoint marked paid, not stored" "yes" "$(grep -q '^  brave.web,paid [$]0.005/call,no,yes,/v1/brave/web$' <<<"$OUT" && echo yes)"
+check "free class A endpoint marked free, stored" "yes" "$(grep -q '^  wiki.page,free,yes,yes,/v1/wiki/page$' <<<"$OUT" && echo yes)"
+check "unserved endpoint says why, quoted" "yes" "$(grep -q '^  nara.search,free,no,"no: no adapter yet, phase 2",/v1/nara/search$' <<<"$OUT" && echo yes)"
+STUB_ENDPOINTS='{"caller":"nobody","endpoints":[]}' run 200 https://gw.example endpoints
+check "empty listing is definitive" "yes" "$(grep -q '^endpoints\[0\]: none' <<<"$OUT" && echo yes)"
+STUB_ENDPOINTS='not json' run 200 https://gw.example endpoints
+check "non-JSON listing: FAIL SEARCH_DOWN" "FAIL SEARCH_DOWN/1" "$(verdict)/$RC"
+run 502 https://gw.example endpoints
+check "listing, gateway down: FAIL SEARCH_DOWN" "FAIL SEARCH_DOWN/1" "$(verdict)/$RC"
+run 200 https://gw.example -- endpoints
+check "'-- endpoints' searches the word" "yes" "$(grep -q '/v1/brave/web?q=endpoints&' "$TMP/log.argv" && echo yes)"
+run 200 https://gw.example endpoints list
+check "'endpoints' with more words searches" "yes" "$(grep -q '/v1/brave/web?q=endpoints%20list&' "$TMP/log.argv" && echo yes)"
+
+echo "web-search --endpoint"
+run 200 https://gw.example --endpoint nara.search "homestead act"
+check "--endpoint: OK RESULTS" "OK RESULTS/0" "$(verdict)/$RC"
+check "--endpoint maps id to /v1/provider/name, no forced count" "yes" "$(grep -q '/v1/nara/search?q=homestead%20act&format=toon$' "$TMP/log.argv" && echo yes)"
+check "--endpoint: token sent on stdin" "yes" "$(grep -q 'Authorization: Bearer fake-tok-123' "$TMP/log.stdin" && echo yes)"
+run 200 https://gw.example --endpoint courtlistener.search -n 3 --fresh y "fair use"
+check "--endpoint passes -n and --fresh" "yes" "$(grep -q '/v1/courtlistener/search?q=fair%20use&max_results=3&format=toon&freshness=py$' "$TMP/log.argv" && echo yes)"
+run 200 https://gw.example --endpoint nara.record --arg id='12 3&x'
+check "--arg alone, value encoded" "yes" "$(grep -q '/v1/nara/record?format=toon&id=12%203%26x$' "$TMP/log.argv" && echo yes)"
+run 200 https://gw.example --endpoint wayback.cdx.query "x"
+check "multi-dot id splits on the first dot" "yes" "$(grep -q '/v1/wayback/cdx.query?q=x&' "$TMP/log.argv" && echo yes)"
+run 400 https://gw.example --endpoint nara.search --arg zz=1 "x"
+check "--endpoint refused: FAIL REFUSED" "FAIL REFUSED/1" "$(verdict)/$RC"
+check "--endpoint refused: gateway's reason shown" "yes" "$(grep -q 'unknown parameter zz' <<<"$OUT" && echo yes)"
+run 403 https://gw.example --endpoint nara.search "x"
+check "endpoint not allowed: FAIL REFUSED with the reason" "FAIL REFUSED/1/yes" "$(verdict)/$RC/$(grep -q 'may not call nara.search' <<<"$OUT" && echo yes)"
+check "endpoint not allowed: no token blame" "no" "$(grep -q 'refused the token' <<<"$OUT" && echo yes || echo no)"
+run 200 https://gw.example --endpoint 'Bad/Id' "x"
+check "bad --endpoint id: usage exit 2" "2" "$RC"
+run 200 https://gw.example --endpoint nara.search --arg novalue "x"
+check "bad --arg: usage exit 2" "2" "$RC"
+run 200 https://gw.example --endpoint nara.search
+check "--endpoint with no query or --arg: usage exit 2" "2" "$RC"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
