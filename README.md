@@ -88,7 +88,7 @@ portability bugs the macOS port surfaced along the way.
 | Skill | Answers |
 |---|---|
 | `file-search` | where's that file? find by name or content (`find-files`; ripgrep/fd, falls back to grep/find) |
-| `web-search` | live web search (`web-search`) through your search gateway's Brave endpoints (paid per query, no fallback); use it instead of the built-in WebSearch. `web-search endpoints` lists the gateway's other sources this caller may use, and `web-search --endpoint <id>` calls one. Set `WEB_SEARCH_*` in the config; see `config.example` for `SMOLS_GLOBAL_SKILLS` |
+| `web-search` | live web search (`web-search`) through your search gateway's Brave endpoints (paid per query, no fallback); use it instead of the built-in WebSearch. `--records`, `--court`, `--gov` and `--archive` search the gateway's free records and library, court, government and web-archive sources this caller may call; `web-search endpoints` lists every source this caller may use, and `web-search --endpoint <id>` calls one. Set `WEB_SEARCH_*` in the config; see `config.example` for `SMOLS_GLOBAL_SKILLS` |
 
 **Offline-dev** (the plane case):
 | Skill | Does |
