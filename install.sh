@@ -132,9 +132,16 @@ echo "linked $n commands into $BINDIR"
 # (dest/src), silently keeping a stale SKILL.md on re-install.
 if compgen -G "$SRC/skills/*/" >/dev/null; then
   mkdir -p "$CC_HOME/skills"
+  # SMOLS_GLOBAL_SKILLS (env, else the config line): skills that install like global scope even in local scope,
+  # e.g. web-search, which normal sessions need too. Read as one plain line; the config is not sourced here.
+  GLOBAL_SKILLS="${SMOLS_GLOBAL_SKILLS-}"
+  if [ -z "${SMOLS_GLOBAL_SKILLS+set}" ] && [ -f "$CFG" ]; then
+    GLOBAL_SKILLS="$(sed -n 's/^SMOLS_GLOBAL_SKILLS=//p' "$CFG" | tail -n1 | sed 's/[[:space:]]*#.*//; s/^["'\'']//; s/["'\'']$//')"
+  fi
   for d in "$SRC"/skills/*/; do
     n="$(basename "$d")"
-    if [ "$SCOPE" = local ]; then
+    case " $GLOBAL_SKILLS " in *" $n "*) skill_scope=global ;; *) skill_scope="$SCOPE" ;; esac
+    if [ "$skill_scope" = local ]; then
       # local: the real copy lives in cc-home; scrub the global dir so a normal `claude` won't load it.
       rm -rf "${SKILLS:?}/$n"
       dst="$CC_HOME/skills/$n"; rm -rf "$dst"; cp -a "$d" "$dst"
@@ -146,6 +153,7 @@ if compgen -G "$SRC/skills/*/" >/dev/null; then
   done
   mkdir -p "$CC_HOME"; printf '%s' "$SCOPE" > "$SCOPE_FILE"   # remember the scope for future bare re-runs
   echo "installed skills [scope=$SCOPE]: $(ls "$SRC/skills" | tr '\n' ' ')"
+  if [ "$SCOPE" = local ] && [ -n "$GLOBAL_SKILLS" ]; then echo "  also in $SKILLS (SMOLS_GLOBAL_SKILLS): $GLOBAL_SKILLS"; fi
   # Seed a credential-free, MCP-free minimal .claude.json so Claude Code doesn't re-prompt onboarding/theme
   # in this separate config home. Do NOT copy ~/.claude.json wholesale: it carries oauthAccount (credentials),
   # mcpServers (cloud servers curated/offline mode must not start), and projects (per-project trust/history).
