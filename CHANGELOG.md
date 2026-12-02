@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- **`web-search endpoints` and `web-search --endpoint <id>`** — `endpoints` lists what this caller may call from
+  the gateway's `GET /v1/endpoints`: free or paid per call, whether the results may be stored (terms class A),
+  whether the gateway serves it yet, and its route. `--endpoint <id>` calls any gateway endpoint
+  (`nara.search` → `/v1/nara/search`) with the query as `q` and `--arg KEY=VALUE` for other parameters. A gateway
+  refusal (unknown parameter, endpoint not allowed) now ends on `FAIL REFUSED` with the gateway's reason, and a
+  403 no longer blames the token. The skill lists the sources served today and those being added.
 - **`SMOLS_GLOBAL_SKILLS`** — config line (or env) naming skills that `install.sh` also installs in
   `~/.claude/skills` under the local skill scope, instead of scrubbing them, e.g. `SMOLS_GLOBAL_SKILLS="web-search"`.
 - **`web-search` skill + wrapper** — live web search through a search gateway (`WEB_SEARCH_GATEWAY_URL`), Brave

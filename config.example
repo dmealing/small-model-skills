@@ -154,7 +154,7 @@ SEARCH_MAX=20           # cap results per section (names / contents)
 # SEARCH_CONTENT_TIMEOUT=20 # seconds before the file-CONTENT search is cut off
 
 # --- Web search (web-search skill) ---
-# A search gateway with /v1/brave/{web,news,context} endpoints. Every query is a paid Brave call. Blank = no web search.
+# A search gateway; its Brave endpoints are paid per query, and `web-search endpoints` lists the others. Blank = no web search.
 # WEB_SEARCH_GATEWAY_URL=           # gateway base URL, e.g. https://search.example.internal
 # The token is kept out of this file. Give ONE of these two ways to get it (names below are examples):
 # WEB_SEARCH_TOKEN_RUNNER=          # a secrets runner prefix: it runs the command after it with the token in its

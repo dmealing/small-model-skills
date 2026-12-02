@@ -1,30 +1,47 @@
 #!/usr/bin/env bash
-# web-search — live web search through a search gateway's Brave endpoints.
-# Usage: web-search [--news|--context] [--fresh d|w|m|y] [-n N] <query...>
-#   default    gateway Brave web search
-#   --news     gateway Brave news
-#   --context  gateway Brave LLM Context: page passages ready to read
-#   --brave    the default (kept so older prompts still work)
-# Every query is a paid Brave call. The gateway URL and how to get its token come only from the config
+# web-search — live search through a search gateway.
+# Usage: web-search [--news|--context|--endpoint ID] [--fresh d|w|m|y] [-n N] [--arg KEY=VALUE]... <query...>
+#        web-search endpoints
+#   default        gateway Brave web search
+#   --news         gateway Brave news
+#   --context      gateway Brave LLM Context: page passages ready to read
+#   --brave        the default (kept so older prompts still work)
+#   --endpoint ID  any gateway endpoint by its id (nara.search -> /v1/nara/search); the query is sent as q,
+#                  each --arg as one more parameter. With --arg the query may be left out.
+#   endpoints      list the endpoints this caller may use (GET /v1/endpoints): free or paid, may the results
+#                  be stored, and whether the gateway serves it yet. Costs nothing.
+# Every Brave query is a paid call. The gateway URL and how to get its token come only from the config
 # (WEB_SEARCH_GATEWAY_URL, and WEB_SEARCH_TOKEN_RUNNER + WEB_SEARCH_TOKEN_VAR or WEB_SEARCH_TOKEN_CMD). The
 # token is never printed and never put on a command line. There is no fallback search: when the gateway is not
-# set or does not answer, the verdict says so. Read-only. Exit: 0 results printed, 1 no search answered,
+# set or does not answer, the verdict says so (FAIL REFUSED when it answered with a refusal such as an unknown
+# parameter or an endpoint this caller may not call). Read-only. Exit: 0 results printed, 1 no search answered,
 # 2 usage error.
 set -uo pipefail
 BIN_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"; . "$BIN_DIR/lib/common.sh"
 
-usage(){ echo "usage: web-search [--news|--context] [--fresh d|w|m|y] [-n N] <query>" >&2; exit 2; }
-ep=brave/web fresh="" n=8
+usage(){
+  echo "usage: web-search [--news|--context|--endpoint ID] [--fresh d|w|m|y] [-n N] [--arg KEY=VALUE]... <query>" >&2
+  echo "       web-search endpoints" >&2
+  exit 2; }
+ep=brave/web fresh="" n=8 n_set="" list="" extra=()
+# `endpoints` alone lists the endpoints; to search for that word, use `web-search -- endpoints`.
+if [ $# -eq 1 ] && [ "$1" = endpoints ]; then list=1; shift; fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --brave) ep=brave/web ;; --news) ep=brave/news ;; --context) ep=brave/context ;;
+    --endpoint) [ $# -ge 2 ] || usage
+      [[ "$2" =~ ^[a-z0-9]+(\.[a-z0-9-]+)+$ ]] || { echo "web-search: --endpoint takes an id such as nara.search" >&2; exit 2; }
+      ep="${2/./\/}"; shift ;;
+    --arg) [ $# -ge 2 ] || usage
+      [[ "$2" =~ ^[a-z_]+=. ]] || { echo "web-search: --arg takes KEY=VALUE, e.g. --arg id=12345" >&2; exit 2; }
+      extra+=("$2"); shift ;;
     --fresh) [ $# -ge 2 ] || usage; fresh="$2"; shift ;;
-    -n) [ $# -ge 2 ] || usage; n="$2"; shift ;;
+    -n) [ $# -ge 2 ] || usage; n="$2"; n_set=1; shift ;;
     -h|--help) usage ;;
     --) shift; break ;; -*) echo "web-search: unknown flag $1" >&2; usage ;; *) break ;;
   esac; shift
 done
-[ $# -gt 0 ] || usage
+[ -n "$list" ] || [ $# -gt 0 ] || [ ${#extra[@]} -gt 0 ] || usage
 case "$n" in ''|*[!0-9]*) echo "web-search: -n takes a number" >&2; exit 2 ;; esac
 case "$fresh" in d|w|m|y|"") ;;
   *) echo "web-search: --fresh takes d, w, m or y" >&2; exit 2 ;; esac
@@ -32,7 +49,6 @@ q="$*"
 
 have curl || { smols_verdict FAIL PROBE_FAILED "'curl' is not installed"; exit 1; }
 have jq || { smols_verdict FAIL PROBE_FAILED "'jq' is not installed"; exit 1; }
-enc="$(jq -rn --arg q "$q" '$q|@uri')"
 GW="${WEB_SEARCH_GATEWAY_URL%/}"
 
 # GW_REQ: the gateway request, as a script run by bash -c. Args: <name of the env var holding the token>
@@ -42,16 +58,14 @@ GW_REQ='tok="${!1:-}"; tok="${tok//\\/\\\\}"; tok="${tok//\"/\\\"}"
 { [ -n "$tok" ] && printf "header = \"Authorization: Bearer %s\"\n" "$tok"; } \
   | curl -s --max-time 25 -K - -w "\n%{http_code}" -H "X-Search-Agent: $2" "$3"'
 
-# gateway_search: prints the gateway's body and returns 0 on HTTP 200 with a body; else returns 1.
+# gateway_get <url> <label>: prints the gateway's body and returns 0 on HTTP 200 with a body; else returns 1.
 # Token sources, first set wins:
 #   WEB_SEARCH_TOKEN_RUNNER  a secrets runner prefix (it runs the command after it with the secret in its
 #                            environment); only the gateway request runs under it. WEB_SEARCH_TOKEN_VAR names
 #                            the variable.
 #   WEB_SEARCH_TOKEN_CMD     a command printing the bare token.
-gateway_search(){
-  local args="q=$enc&max_results=$n&format=toon" url out code body tok=""
-  [ -z "$fresh" ] || args="$args&freshness=p$fresh"
-  url="$GW/v1/$ep?$args"
+gateway_get(){
+  local url="$1" label="$2" out code body tok=""
   if [ -n "$WEB_SEARCH_TOKEN_RUNNER" ]; then
     out="$(bash -c "$WEB_SEARCH_TOKEN_RUNNER"' "$@"' _ bash -c "$GW_REQ" _ \
       "$WEB_SEARCH_TOKEN_VAR" "$WEB_SEARCH_AGENT" "$url" 2>/dev/null </dev/null)"
@@ -62,13 +76,34 @@ gateway_search(){
     fi
     out="$(_WEB_SEARCH_TOKEN="$tok" bash -c "$GW_REQ" _ _WEB_SEARCH_TOKEN "$WEB_SEARCH_AGENT" "$url" 2>/dev/null </dev/null)"
   fi
-  code="$(tail -n1 <<<"$out")"; body="$(sed '$d' <<<"$out")"
+  code="$(tail -n1 <<<"$out")"; body="$(sed '$d' <<<"$out")"; GW_CODE="$code"
   if [ "$code" = 200 ] && [ -n "$body" ]; then printf '%s\n' "$body"; return 0; fi
   case "$code" in
-    401|403) echo "web-search: gateway refused the token ($code); check WEB_SEARCH_TOKEN_RUNNER/_VAR or WEB_SEARCH_TOKEN_CMD" >&2 ;;
-    *) echo "web-search: gateway answered ${code:-nothing} for $ep" >&2 ;;
+    401) echo "web-search: gateway refused the token ($code); check WEB_SEARCH_TOKEN_RUNNER/_VAR or WEB_SEARCH_TOKEN_CMD" >&2 ;;
+    *) echo "web-search: gateway answered ${code:-nothing} for $label" >&2
+       # A refusal (unknown parameter, endpoint not allowed, ...) explains itself: show the gateway's words.
+       [ -z "$body" ] || head -n 20 <<<"$body" | sed 's/^/  /' >&2 ;;
   esac
   return 1
+}
+
+# list_endpoints: GET /v1/endpoints, one row per endpoint this caller may call. cost: free or paid (USD per
+# call); store: yes only for terms class A (B is memory-only, C may never be kept); served: yes, or why not.
+list_endpoints(){
+  local body
+  body="$(gateway_get "$GW/v1/endpoints" endpoints)" || return 1
+  jq -r 'def cell: tostring | if test("[,\"]") then @json else . end;
+    (.endpoints // []) as $e
+    | "caller: \(.caller // "unknown")",
+      if ($e|length) == 0 then "endpoints[0]: none; this caller may call no endpoint"
+      else "endpoints[\($e|length)]{id,cost,store,served,route}:",
+        ($e[] | [ .id,
+                  (if (.usd_per_call // 0) > 0 then "paid $\(.usd_per_call)/call" else "free" end),
+                  (if .terms == "A" then "yes" else "no" end),
+                  (if .served then "yes" else "no: \(.reason // "not served")" end),
+                  "/v1/" + (.id | sub("\\."; "/")) ]
+              | map(cell) | "  " + join(","))
+      end' <<<"$body" 2>/dev/null || { echo "web-search: the endpoints reply was not JSON" >&2; return 1; }
 }
 
 if [ -z "$GW" ]; then
@@ -76,6 +111,29 @@ if [ -z "$GW" ]; then
   smols_help "Set WEB_SEARCH_GATEWAY_URL and WEB_SEARCH_TOKEN_RUNNER (or WEB_SEARCH_TOKEN_CMD) in the config"
   exit 1
 fi
-if gateway_search; then smols_verdict OK RESULTS "gateway $ep answered"; exit 0; fi
+if [ -n "$list" ]; then
+  if list_endpoints; then
+    smols_verdict OK ENDPOINTS "gateway listed the endpoints this caller may call"
+    smols_help "Call one with: web-search --endpoint <id> \"<query>\" (only rows with served: yes answer)"
+    exit 0
+  fi
+  smols_verdict FAIL SEARCH_DOWN "the search gateway did not list its endpoints ($GW); see the line above"
+  exit 1
+fi
+
+uri(){ jq -rn --arg v "$1" '$v|@uri'; }
+args=""
+[ -z "$q" ] || args="q=$(uri "$q")&"
+# Brave endpoints always get the result count; another endpoint only when -n is given (its default stands).
+case "$ep" in brave/*) args="${args}max_results=$n&" ;; *) [ -z "$n_set" ] || args="${args}max_results=$n&" ;; esac
+args="${args}format=toon"
+[ -z "$fresh" ] || args="$args&freshness=p$fresh"
+for kv in ${extra[@]+"${extra[@]}"}; do args="$args&${kv%%=*}=$(uri "${kv#*=}")"; done
+GW_CODE=""
+if gateway_get "$GW/v1/$ep?$args" "$ep"; then smols_verdict OK RESULTS "gateway $ep answered"; exit 0; fi
+case "$GW_CODE" in
+  400|403|404|405|409|422|429) smols_verdict FAIL REFUSED "the search gateway refused this $ep request ($GW_CODE); see the lines above"
+    smols_help "Run 'web-search endpoints' to see what this caller may call"; exit 1 ;;
+esac
 smols_verdict FAIL SEARCH_DOWN "the search gateway did not answer ($GW, $ep); see the line above"
 exit 1
