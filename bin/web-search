@@ -206,22 +206,17 @@ run_group(){
   [ -z "$n_set" ] || extra_n="max_results=$n&"
   local fetch_url
   fetch_url(){ echo "$GW/v1/${1/./\/}?$param=$(uri "$val")&${extra_n}format=toon"; }
-  if [ "$group" = archive ]; then
-    # The ladder is sequential: it stops at the first rung holding a copy; the next rungs are for when it has none.
-    for id in "${offered[@]}"; do
-      echo "== $id"
-      GW_CODE=""
-      if gateway_fetch "$(fetch_url "$id")" "$id"; then
-        printf '%s\n' "$GW_BODY"; answered+=("$id")
-        grep -q '^results\[[1-9]' <<<"$GW_BODY" && break
-      else
-        failed+=("$id")
-        case "$GW_CODE" in 400|403|404|405|409|422|429) refused=1 ;; esac
-      fi
-    done
-  else
+  # Rate protection stays with the gateway: it refuses over-limit calls with HTTP 429, which shows up as REFUSED.
+  local dir="" i=0 p
+  if [ "$group" != archive ]; then
+    dir="$(mktemp -d "${DEV_SCRATCH:-${TMPDIR:-/tmp}}/web-search.XXXXXX" 2>/dev/null)" ||
+      { dir=""; echo "web-search: cannot create a temp dir; calling the --$group sources one at a time" >&2; }
+  fi
+  if [ -n "$dir" ]; then
     # Independent sources run concurrently, so one slow source (loc.search) does not delay the others.
-    local dir i=0; dir="$(mktemp -d "${DEV_SCRATCH:-${TMPDIR:-/tmp}}/web-search.XXXXXX")"
+    killtree(){ local c; for c in $(pgrep -P "$1" 2>/dev/null); do killtree "$c"; done; kill "$1" 2>/dev/null; }
+    cleanup(){ for p in $(jobs -p); do killtree "$p"; done; rm -rf "$dir"; }
+    trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
     for id in "${offered[@]}"; do
       ( GW_CODE=""; if gateway_fetch "$(fetch_url "$id")" "$id" 2>"$dir/$i.err"; then
           printf '%s\n' "$GW_BODY" >"$dir/$i.out"; : >"$dir/$i.ok"; fi
@@ -240,7 +235,20 @@ run_group(){
       fi
       i=$((i+1))
     done
-    rm -rf "$dir"
+    cleanup; trap - EXIT INT TERM
+  else
+    # Sequential. The archive ladder stops at the first rung holding a copy; the next rungs are for when it has none.
+    for id in "${offered[@]}"; do
+      echo "== $id"
+      GW_CODE=""
+      if gateway_fetch "$(fetch_url "$id")" "$id"; then
+        printf '%s\n' "$GW_BODY"; answered+=("$id")
+        [ "$group" != archive ] || ! grep -q '^results\[[1-9]' <<<"$GW_BODY" || break
+      else
+        failed+=("$id")
+        case "$GW_CODE" in 400|403|404|405|409|422|429) refused=1 ;; esac
+      fi
+    done
   fi
   if [ ${#answered[@]} -gt 0 ]; then
     smols_verdict OK RESULTS "gateway answered ${answered[*]}${failed[*]:+; failed: ${failed[*]}}"; exit 0

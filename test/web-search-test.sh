@@ -203,6 +203,17 @@ check "runner mode: loc.search waits 70 s" "yes" "$(grep -q -- '--max-time 70 .*
 s0=$SECONDS; STUB_SLOW=2 STUB_ENDPOINTS="$GRP" run 200 https://gw.example --records "x"; el=$((SECONDS-s0))
 check "--records sources run concurrently" "OK RESULTS/yes" "$(verdict)/$([ "$el" -lt 4 ] && echo yes)"
 check "--records output stays in source order" "yes" "$(grep '^== ' <<<"$OUT" | paste -sd' ' - | grep -q '^== nara.search == loc.search$' && echo yes)"
+# mktemp failure: warn on stderr and fall back to calling the sources one at a time.
+DEV_SCRATCH="$TMP/no-such-dir" STUB_ENDPOINTS="$GRP" run 200 https://gw.example --records "x"
+check "--records, no temp dir: warns, still answers from every source in order" "OK RESULTS/yes/yes" "$(verdict)/$(grep -q 'cannot create a temp dir' <<<"$OUT" && echo yes)/$(grep '^== ' <<<"$OUT" | paste -sd' ' - | grep -q '^== nara.search == loc.search$' && echo yes)"
+# Cleanup: killing web-search mid-run removes its temp dir and stops its curl children.
+mkdir -p "$TMP/scratch"; rm -f "$TMP/log".*
+env PATH="$TMP/bin:$PATH" SMOLS_CONFIG="$TMP/config" STUB_LOG="$TMP/log" STUB_GW=200 STUB_SLOW=30 STUB_ENDPOINTS="$GRP" \
+  DEV_SCRATCH="$TMP/scratch" WEB_SEARCH_GATEWAY_URL=https://gw.example WEB_SEARCH_TOKEN_CMD="printf 'fake-tok-123\n'" \
+  WEB_SEARCH_TOKEN_VAR=FAKE_TOKEN bash "$REPO/bin/web-search" --records "x" >/dev/null 2>&1 &
+wpid=$!; for _ in $(seq 50); do [ -n "$(ls -A "$TMP/scratch")" ] && break; sleep 0.1; done
+had_dir="$([ -n "$(ls -A "$TMP/scratch")" ] && echo yes)"; kill -TERM "$wpid"; wait "$wpid" 2>/dev/null; sleep 0.3
+check "killed mid-run: temp dir existed, then is removed, no curl left" "yes/empty/none" "$had_dir/$([ -z "$(ls -A "$TMP/scratch")" ] && echo empty)/$(pgrep -f "$TMP/bin/curl" >/dev/null && echo left || echo none)"
 run 502 https://gw.example --court "x"
 check "--court, gateway down: FAIL SEARCH_DOWN" "FAIL SEARCH_DOWN/1" "$(verdict)/$RC"
 run 200 https://gw.example --court --records "x"
