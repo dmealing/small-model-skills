@@ -23,9 +23,10 @@ case "$url" in
     if [ "$STUB_GW" = 200 ]; then printf '%s\n200' "${STUB_ENDPOINTS:-{\"caller\":\"agents\",\"endpoints\":[]\}}"
     else printf '\n%s' "$STUB_GW"; fi ;;
   *"/v1/"*) cat >> "$STUB_LOG.stdin"
-    if [ -n "${STUB_EMPTY:-}" ] && [[ "$url" == *"$STUB_EMPTY"* ]]; then printf 'status: ok\nresults: 0 results\n200'
-    elif [ -n "${STUB_429:-}" ] && [[ "$url" == *"$STUB_429"* ]]; then printf 'error:\n  code: rate_limited\n  message: quota reached\n429'
-    elif [ "$STUB_GW" = 200 ]; then printf 'results[1]{title,host,snippet,url}:\n  Gw hit,example.org,snip,https://example.org\n200'
+    if [ -n "${STUB_EMPTY:-}" ] && [[ "$url" == *"$STUB_EMPTY"* ]]; then printf 'q: x\nstatus: ok\nprovider: p\ncost: $0.0000\nresults: "0 results for '"'"'x'"'"' (no capture)"\nbudget: ok\nstore: no\n200'
+    elif [ -n "${STUB_NONE:-}" ] && [[ "$url" == *"$STUB_NONE"* ]]; then printf 'q: x\nstatus: ok\nprovider: p\ncost: $0.0000\nbudget: ok\nstore: no\n200'
+    elif [ -n "${STUB_429:-}" ] && [[ "$url" == *"$STUB_429"* ]]; then printf 'error:\n  code: provider_rate\n  message: quota reached\n429'
+    elif [ "$STUB_GW" = 200 ]; then printf 'q: x\nstatus: ok\nprovider: p\ncost: $0.0000\nresults[1]{n,title,host,snippet,url}:\n  1,Gw hit,example.org,snip,https://example.org\nbudget: ok\nstore: no\n200'
     elif [ "$STUB_GW" = 400 ]; then printf 'error:\n  code: invalid_request\n  message: unknown parameter zz\n400'
     elif [ "$STUB_GW" = 403 ]; then printf 'error:\n  code: forbidden\n  message: caller agents may not call nara.search\n403'
     else printf '\n%s' "$STUB_GW"; fi ;;
@@ -160,6 +161,12 @@ check "--records with Wikidata ids goes to wikidata.entity only" "/v1/wikidata/e
 check "--records passes -n" "yes" "$(grep -q '/v1/wikidata/entity?q=Q42%2CQ1339&max_results=4&format=toon$' "$TMP/log.argv" && echo yes)"
 STUB_ENDPOINTS="$GRP" run 200 https://gw.example --records "SELECT ?dob WHERE { wd:Q42 wdt:P569 ?dob }"
 check "--records with SPARQL goes to wikidata.sparql only" "/v1/wikidata/sparql" "$(calls)"
+STUB_ENDPOINTS="$GRP" run 200 https://gw.example --records "Base realignment commission records"
+check "--records, plain text starting with 'Base', goes to the catalogue searches" "/v1/nara/search /v1/loc/search" "$(calls)"
+STUB_ENDPOINTS="$GRP" run 200 https://gw.example --records "Select committee on intelligence"
+check "--records, plain text starting with 'Select', goes to the catalogue searches" "/v1/nara/search /v1/loc/search" "$(calls)"
+STUB_ENDPOINTS="$GRP" run 200 https://gw.example --records "PREFIX wd: <http://www.wikidata.org/entity/> SELECT ?x WHERE { ?x wdt:P31 wd:Q5 }"
+check "--records with PREFIX then SELECT goes to wikidata.sparql only" "/v1/wikidata/sparql" "$(calls)"
 STUB_ENDPOINTS="$GRP" STUB_429=nara/search run 200 https://gw.example --records "x"
 check "--records, one source throttled: still OK, names it" "OK RESULTS/0/yes" "$(verdict)/$RC/$(grep -q 'failed: nara.search' <<<"$OUT" && echo yes)"
 check "--records, throttled: gateway's reason shown, no retry" "yes/1" "$(grep -q 'quota reached' <<<"$OUT" && echo yes)/$(grep -c '/v1/nara/search' "$TMP/log.argv")"
@@ -174,6 +181,9 @@ check "--archive stops at the first rung with a copy" "/v1/wayback/lookup" "$(ca
 check "--archive sends the url, https added" "yes" "$(grep -q '/v1/wayback/lookup?url=https%3A%2F%2Fexample.org%2Fpage&format=toon$' "$TMP/log.argv" && echo yes)"
 STUB_ENDPOINTS="$GRP" STUB_EMPTY=wayback run 200 https://gw.example --archive "http://example.org/"
 check "--archive goes on when a rung has no copy" "/v1/wayback/lookup /v1/arquivo/lookup" "$(calls)"
+STUB_ENDPOINTS="$GRP" STUB_NONE=/v1/ run 200 https://gw.example --archive "example.org"
+check "--archive goes on when a rung replies with no results key" "/v1/wayback/lookup /v1/arquivo/lookup /v1/archivetoday/lookup" "$(calls)"
+STUB_ENDPOINTS="$GRP" STUB_EMPTY=wayback run 200 https://gw.example --archive "http://example.org/"
 check "--archive keeps an http url as given" "yes" "$(grep -q 'url=http%3A%2F%2Fexample.org%2F&' "$TMP/log.argv" && echo yes)"
 STUB_ENDPOINTS="$GRP" run 200 https://gw.example --records
 check "--records with no query lists its endpoints" "OK ENDPOINTS/0" "$(verdict)/$RC"

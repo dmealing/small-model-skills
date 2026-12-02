@@ -12,7 +12,8 @@ All notable changes to this project are documented here. The format is based on
   a SPARQL `SELECT` to `wikidata.sparql`); `--court` calls `courtlistener.search`; `--gov` calls `govinfo.search`;
   `--archive <url>` tries `wayback.lookup`, `arquivo.lookup`, then `archivetoday.lookup` and stops at the first copy.
   Each flag reads `GET /v1/endpoints` first and calls, once each, only the endpoints this caller may call and the
-  gateway serves (`FAIL NOT_OFFERED` when none is); with no query it lists them. A throttled or failed source is
+  gateway serves (`FAIL NOT_OFFERED` when none is); with no query it lists them. The gateway enforces each
+  source's rate and quota limits (HTTP 429, `provider_rate` or `provider_budget`); a throttled or failed source is
   named in the verdict and never retried. The skill lists these sources, when to use them and their query limits.
 - **`web-search endpoints` and `web-search --endpoint <id>`** — `endpoints` lists what this caller may call from
   the gateway's `GET /v1/endpoints`: free or paid per call, whether the results may be stored (terms class A),

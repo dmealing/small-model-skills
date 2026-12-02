@@ -17,10 +17,15 @@ config by itself and never prints the token.
 - For records, court, government or archive questions use the source flags (`--records`, `--court`, `--gov`,
   `--archive`), not Brave and not a direct `curl` to those sites. Each flag calls only the sources this caller may
   call and the gateway serves.
-- The records, court, government and archive sources are free, but they have query limits (CourtListener about
-  5 a minute and 125 a day, NARA 10,000 a month, the archives one request at a time). The gateway throttles for
-  everyone: one call per question, never retry a refusal, and when the gateway says `rate_limited` or gives a
-  `retry_after`, stop and say so rather than waiting it out.
+- The records, court, government and archive sources are free, but they have query limits (for example
+  CourtListener about 5 a minute and 125 a day, NARA 10,000 a month, the archives one request at a time). The
+  gateway is the throttle: it enforces each source's rate and quota limits and refuses before calling the source
+  with HTTP 429 and the error code `provider_rate` (rate limit) or `provider_budget` (quota spent).
+  `web-search` reports the refusal (`FAIL REFUSED`, or the source named as failed in the verdict of a flag that
+  calls several) and never retries. Do not retry or loop either: tell the user the source is throttled.
+- Run each source flag once per question. `--records` calls up to 3 sources (`nara.search`, `loc.search`,
+  `openarch.search`); `--archive` calls up to 3 (`wayback.lookup`, `arquivo.lookup`, `archivetoday.lookup`) and
+  stops at the first one that finds a copy.
 - Before calling a source by `--endpoint <id>`, check `web-search endpoints`: call only rows with `served: yes`.
   A row with `cost: paid` follows the same one-search-per-question rule as Brave.
 - `store: no` means do not save the results anywhere (a file, a database, memory); use them in the answer only.
@@ -48,8 +53,8 @@ added). `web-search endpoints` lists them all; call one with `--endpoint <id>`.
    `web-search endpoints`, pick the served row, and run `web-search --endpoint <id> --arg id=<id>`.
 5. If the verdict is `FAIL NOT_OFFERED`, this caller may not call any source behind that flag (or the gateway does
    not serve it yet): say so; do not fall back to Brave or `curl`. If it is `FAIL REFUSED`, read the gateway's
-   reason above it (unknown parameter, endpoint not allowed, rate limited) and fix the call once if it is your
-   mistake; never retry a rate limit. If it is `FAIL` otherwise, tell the user that search is unavailable and
+   reason above it (unknown parameter, endpoint not allowed, `provider_rate`, `provider_budget`) and fix the call once if it is
+   your mistake; never retry a throttled source, tell the user it is throttled. If it is `FAIL` otherwise, tell the user that search is unavailable and
    quote the verdict line.
 6. To read a result, fetch only the one or two most promising pages (`WebFetch` or `curl`).
 7. End the answer with a `Sources:` list of the markdown links you actually used.

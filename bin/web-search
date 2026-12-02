@@ -19,6 +19,8 @@
 #                  stopping at the first that finds one (the query is the url; https:// is added when missing)
 #   A group flag reads GET /v1/endpoints first and calls, once each, only the group's endpoints this caller may
 #   call and the gateway serves; with no query it lists them. FAIL NOT_OFFERED when none is.
+#   The gateway is the throttle: it enforces each source's rate and quota limits and refuses with HTTP 429
+#   (provider_rate, provider_budget). This script never retries; a refused source is named in the verdict.
 # Every Brave query is a paid call. The gateway URL and how to get its token come only from the config
 # (WEB_SEARCH_GATEWAY_URL, and WEB_SEARCH_TOKEN_RUNNER + WEB_SEARCH_TOKEN_VAR or WEB_SEARCH_TOKEN_CMD). The
 # token is never printed and never put on a command line. There is no fallback search: when the gateway is not
@@ -165,7 +167,7 @@ run_group(){
     records) ids=(nara.search loc.search openarch.search)
       if [ -z "$q" ]; then ids+=(wikidata.entity wikidata.sparql)
       elif [[ "$q" =~ ^[QPL][1-9][0-9]{0,11}([,|][QPL][1-9][0-9]{0,11})*$ ]]; then ids=(wikidata.entity)
-      elif [[ "${q,,}" =~ ^[[:space:]]*(prefix|base|select)[[:space:]] ]]; then ids=(wikidata.sparql); fi ;;
+      elif [[ "${q,,}" =~ ^[[:space:]]*((prefix|base)[[:space:]][^\{]*)?select[[:space:]][^\{]*\{ ]]; then ids=(wikidata.sparql); fi ;;
     court) ids=(courtlistener.search) ;;
     gov) ids=(govinfo.search) ;;
     archive) ids=(wayback.lookup arquivo.lookup archivetoday.lookup) param=url
