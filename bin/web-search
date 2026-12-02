@@ -19,6 +19,9 @@
 #                  stopping at the first that finds one (the query is the url; https:// is added when missing)
 #   A group flag reads GET /v1/endpoints first and calls, once each, only the group's endpoints this caller may
 #   call and the gateway serves; with no query it lists them. FAIL NOT_OFFERED when none is.
+#   --records calls its sources concurrently, so a slow loc.search cannot hold back the fast ones.
+#   The client waits 25 s per call, but 70 s for a slow source (loc.search: loc.gov takes 33-36 s and the
+#   gateway waits up to 60 s); see SLOW_TIMEOUTS below.
 #   The gateway is the throttle: it enforces each source's rate and quota limits and refuses with HTTP 429
 #   (provider_rate, provider_budget). This script never retries; a refused source is named in the verdict.
 # Every Brave query is a paid call. The gateway URL and how to get its token come only from the config
@@ -75,7 +78,17 @@ GW="${WEB_SEARCH_GATEWAY_URL%/}"
 # shellcheck disable=SC2016  # expanded by the inner bash
 GW_REQ='tok="${!1:-}"; tok="${tok//\\/\\\\}"; tok="${tok//\"/\\\"}"
 { [ -n "$tok" ] && printf "header = \"Authorization: Bearer %s\"\n" "$tok"; } \
-  | curl -s --max-time 25 -K - -w "\n%{http_code}" -H "X-Search-Agent: $2" "$3"'
+  | curl -s --max-time "$4" -K - -w "\n%{http_code}" -H "X-Search-Agent: $2" "$3"'
+
+# Client timeout per call, in seconds: 25 for Brave and fast sources, longer for a source the gateway itself
+# waits long for. The gateway does not publish a per-endpoint deadline, so slow sources are listed here
+# (path "provider/name" as in the URL, space separated "path=seconds").
+SLOW_TIMEOUTS="loc/search=70"
+call_timeout(){ # call_timeout <url>: the --max-time for it
+  local path="${1#*/v1/}" t kv; path="${path%%\?*}"; t=25
+  for kv in $SLOW_TIMEOUTS; do [ "${kv%%=*}" = "$path" ] && t="${kv#*=}"; done
+  echo "$t"
+}
 
 # gateway_fetch <url> <label>: sets GW_CODE and GW_BODY; returns 0 on HTTP 200 with a body, else explains on
 # stderr and returns 1. gateway_get does the same and prints the body.
@@ -85,22 +98,22 @@ GW_REQ='tok="${!1:-}"; tok="${tok//\\/\\\\}"; tok="${tok//\"/\\\"}"
 #                            the variable.
 #   WEB_SEARCH_TOKEN_CMD     a command printing the bare token.
 gateway_fetch(){
-  local url="$1" label="$2" out code body tok=""
+  local url="$1" label="$2" out code body tok="" tmo; tmo="$(call_timeout "$url")"
   if [ -n "$WEB_SEARCH_TOKEN_RUNNER" ]; then
     out="$(bash -c "$WEB_SEARCH_TOKEN_RUNNER"' "$@"' _ bash -c "$GW_REQ" _ \
-      "$WEB_SEARCH_TOKEN_VAR" "$WEB_SEARCH_AGENT" "$url" 2>/dev/null </dev/null)"
+      "$WEB_SEARCH_TOKEN_VAR" "$WEB_SEARCH_AGENT" "$url" "$tmo" 2>/dev/null </dev/null)"
   else
     if [ -n "$WEB_SEARCH_TOKEN_CMD" ]; then
       tok="$(bash -c "$WEB_SEARCH_TOKEN_CMD" 2>/dev/null </dev/null | head -n1 | tr -d '\r')"
       [ -n "$tok" ] || echo "web-search: WEB_SEARCH_TOKEN_CMD printed no token; trying the gateway without one" >&2
     fi
-    out="$(_WEB_SEARCH_TOKEN="$tok" bash -c "$GW_REQ" _ _WEB_SEARCH_TOKEN "$WEB_SEARCH_AGENT" "$url" 2>/dev/null </dev/null)"
+    out="$(_WEB_SEARCH_TOKEN="$tok" bash -c "$GW_REQ" _ _WEB_SEARCH_TOKEN "$WEB_SEARCH_AGENT" "$url" "$tmo" 2>/dev/null </dev/null)"
   fi
   code="$(tail -n1 <<<"$out")"; body="$(sed '$d' <<<"$out")"; GW_CODE="$code" GW_BODY="$body"
   if [ "$code" = 200 ] && [ -n "$body" ]; then return 0; fi
   case "$code" in
     401) echo "web-search: gateway refused the token ($code); check WEB_SEARCH_TOKEN_RUNNER/_VAR or WEB_SEARCH_TOKEN_CMD" >&2 ;;
-    000|"") echo "web-search: gateway gave no answer for $label within 25s (not reachable, or the source is slow)" >&2 ;;
+    000|"") echo "web-search: gateway gave no answer for $label within ${tmo}s (not reachable, or the source is slow)" >&2 ;;
     *) echo "web-search: gateway answered ${code:-nothing} for $label" >&2
        # A refusal (unknown parameter, endpoint not allowed, ...) explains itself: show the gateway's words.
        [ -z "$body" ] || head -n 20 <<<"$body" | sed 's/^/  /' >&2 ;;
@@ -191,18 +204,44 @@ run_group(){
     smols_help "Run 'web-search endpoints' to see what this caller may call"; exit 1
   fi
   [ -z "$n_set" ] || extra_n="max_results=$n&"
-  for id in "${offered[@]}"; do
-    echo "== $id"
-    GW_CODE=""
-    if gateway_fetch "$GW/v1/${id/./\/}?$param=$(uri "$val")&${extra_n}format=toon" "$id"; then
-      printf '%s\n' "$GW_BODY"; answered+=("$id")
-      # The archive ladder stops at the first rung holding a copy; the next rungs are for when it has none.
-      [ "$group" = archive ] && grep -q '^results\[[1-9]' <<<"$GW_BODY" && break
-    else
-      failed+=("$id")
-      case "$GW_CODE" in 400|403|404|405|409|422|429) refused=1 ;; esac
-    fi
-  done
+  local fetch_url
+  fetch_url(){ echo "$GW/v1/${1/./\/}?$param=$(uri "$val")&${extra_n}format=toon"; }
+  if [ "$group" = archive ]; then
+    # The ladder is sequential: it stops at the first rung holding a copy; the next rungs are for when it has none.
+    for id in "${offered[@]}"; do
+      echo "== $id"
+      GW_CODE=""
+      if gateway_fetch "$(fetch_url "$id")" "$id"; then
+        printf '%s\n' "$GW_BODY"; answered+=("$id")
+        grep -q '^results\[[1-9]' <<<"$GW_BODY" && break
+      else
+        failed+=("$id")
+        case "$GW_CODE" in 400|403|404|405|409|422|429) refused=1 ;; esac
+      fi
+    done
+  else
+    # Independent sources run concurrently, so one slow source (loc.search) does not delay the others.
+    local dir i=0; dir="$(mktemp -d "${DEV_SCRATCH:-${TMPDIR:-/tmp}}/web-search.XXXXXX")"
+    for id in "${offered[@]}"; do
+      ( GW_CODE=""; if gateway_fetch "$(fetch_url "$id")" "$id" 2>"$dir/$i.err"; then
+          printf '%s\n' "$GW_BODY" >"$dir/$i.out"; : >"$dir/$i.ok"; fi
+        echo "$GW_CODE" >"$dir/$i.code" ) &
+      i=$((i+1))
+    done
+    wait
+    i=0
+    for id in "${offered[@]}"; do
+      echo "== $id"
+      cat "$dir/$i.err" >&2
+      if [ -e "$dir/$i.ok" ]; then cat "$dir/$i.out"; answered+=("$id")
+      else
+        failed+=("$id")
+        case "$(cat "$dir/$i.code")" in 400|403|404|405|409|422|429) refused=1 ;; esac
+      fi
+      i=$((i+1))
+    done
+    rm -rf "$dir"
+  fi
   if [ ${#answered[@]} -gt 0 ]; then
     smols_verdict OK RESULTS "gateway answered ${answered[*]}${failed[*]:+; failed: ${failed[*]}}"; exit 0
   fi

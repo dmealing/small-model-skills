@@ -26,6 +26,8 @@ config by itself and never prints the token.
 - Run each source flag once per question. `--records` calls up to 3 sources (`nara.search`, `loc.search`,
   `openarch.search`); `--archive` calls up to 3 (`wayback.lookup`, `arquivo.lookup`, `archivetoday.lookup`) and
   stops at the first one that finds a copy.
+- `loc.search` is slow (loc.gov takes 30-40 s): `web-search` waits up to 70 s for it (25 s for everything else),
+  and `--records` runs its sources at the same time, so wait for the call instead of cancelling it.
 - Before calling a source by `--endpoint <id>`, check `web-search endpoints`: call only rows with `served: yes`.
   A row with `cost: paid` follows the same one-search-per-question rule as Brave.
 - `store: no` means do not save the results anywhere (a file, a database, memory); use them in the answer only.

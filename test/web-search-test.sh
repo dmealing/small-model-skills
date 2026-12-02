@@ -22,7 +22,7 @@ case "$url" in
   *"/v1/endpoints"*) cat >> "$STUB_LOG.stdin"
     if [ "$STUB_GW" = 200 ]; then printf '%s\n200' "${STUB_ENDPOINTS:-{\"caller\":\"agents\",\"endpoints\":[]\}}"
     else printf '\n%s' "$STUB_GW"; fi ;;
-  *"/v1/"*) cat >> "$STUB_LOG.stdin"
+  *"/v1/"*) cat >> "$STUB_LOG.stdin"; [ -z "${STUB_SLOW:-}" ] || sleep "$STUB_SLOW"
     if [ -n "${STUB_EMPTY:-}" ] && [[ "$url" == *"$STUB_EMPTY"* ]]; then printf 'q: x\nstatus: ok\nprovider: p\ncost: $0.0000\nresults: "0 results for '"'"'x'"'"' (no capture)"\nbudget: ok\nstore: no\n200'
     elif [ -n "${STUB_NONE:-}" ] && [[ "$url" == *"$STUB_NONE"* ]]; then printf 'q: x\nstatus: ok\nprovider: p\ncost: $0.0000\nbudget: ok\nstore: no\n200'
     elif [ -n "${STUB_429:-}" ] && [[ "$url" == *"$STUB_429"* ]]; then printf 'error:\n  code: provider_rate\n  message: quota reached\n429'
@@ -148,11 +148,13 @@ GRP='{"caller":"agents","endpoints":[
  {"id":"wayback.lookup","served":true,"terms":"A","usd_per_call":0},
  {"id":"arquivo.lookup","served":true,"terms":"B","usd_per_call":0},
  {"id":"archivetoday.lookup","served":true,"terms":"B","usd_per_call":0}]}'
-calls(){ grep -o '/v1/[a-z]*/[a-z]*?[^ ]*' "$TMP/log.argv" | grep -v '^/v1/endpoints' | sed 's/?.*//' | paste -sd' ' -; }
+# Group calls run concurrently, so their log order is not fixed: compare sorted (the archive ladder is
+# sequential and its expected strings are already in order).
+calls(){ grep -o '/v1/[a-z]*/[a-z]*?[^ ]*' "$TMP/log.argv" | grep -v '^/v1/endpoints' | sed 's/?.*//' | { if grep -q "/v1/wayback/" "$TMP/log.argv"; then cat; else sort; fi; } | paste -sd' ' -; }
 STUB_ENDPOINTS="$GRP" run 200 https://gw.example --records "homestead act"
 check "--records: OK RESULTS" "OK RESULTS/0" "$(verdict)/$RC"
 check "--records reads GET /v1/endpoints first" "yes" "$(head -n1 "$TMP/log.argv" | grep -q '/v1/endpoints$' && echo yes)"
-check "--records calls only the served catalogue searches, once each" "/v1/nara/search /v1/loc/search" "$(calls)"
+check "--records calls only the served catalogue searches, once each" "/v1/loc/search /v1/nara/search" "$(calls)"
 check "--records sends the query as q, no forced count" "yes" "$(grep -q '/v1/loc/search?q=homestead%20act&format=toon$' "$TMP/log.argv" && echo yes)"
 check "--records: token sent on stdin for every call" "3" "$(grep -c 'Authorization: Bearer fake-tok-123' "$TMP/log.stdin")"
 check "--records labels each block" "yes" "$(grep -q '^== nara.search$' <<<"$OUT" && grep -q '^== loc.search$' <<<"$OUT" && echo yes)"
@@ -162,9 +164,9 @@ check "--records passes -n" "yes" "$(grep -q '/v1/wikidata/entity?q=Q42%2CQ1339&
 STUB_ENDPOINTS="$GRP" run 200 https://gw.example --records "SELECT ?dob WHERE { wd:Q42 wdt:P569 ?dob }"
 check "--records with SPARQL goes to wikidata.sparql only" "/v1/wikidata/sparql" "$(calls)"
 STUB_ENDPOINTS="$GRP" run 200 https://gw.example --records "Base realignment commission records"
-check "--records, plain text starting with 'Base', goes to the catalogue searches" "/v1/nara/search /v1/loc/search" "$(calls)"
+check "--records, plain text starting with 'Base', goes to the catalogue searches" "/v1/loc/search /v1/nara/search" "$(calls)"
 STUB_ENDPOINTS="$GRP" run 200 https://gw.example --records "Select committee on intelligence"
-check "--records, plain text starting with 'Select', goes to the catalogue searches" "/v1/nara/search /v1/loc/search" "$(calls)"
+check "--records, plain text starting with 'Select', goes to the catalogue searches" "/v1/loc/search /v1/nara/search" "$(calls)"
 STUB_ENDPOINTS="$GRP" run 200 https://gw.example --records "PREFIX wd: <http://www.wikidata.org/entity/> SELECT ?x WHERE { ?x wdt:P31 wd:Q5 }"
 check "--records with PREFIX then SELECT goes to wikidata.sparql only" "/v1/wikidata/sparql" "$(calls)"
 STUB_ENDPOINTS="$GRP" STUB_429=nara/search run 200 https://gw.example --records "x"
@@ -189,7 +191,18 @@ STUB_ENDPOINTS="$GRP" run 200 https://gw.example --records
 check "--records with no query lists its endpoints" "OK ENDPOINTS/0" "$(verdict)/$RC"
 check "group listing keeps only the group's rows" "yes/no" "$(grep -q '^endpoints\[5\]' <<<"$OUT" && echo yes)/$(grep -q courtlistener <<<"$OUT" && echo yes || echo no)"
 run 000 https://gw.example --endpoint loc.search "x"
-check "no answer in time: said plainly, not 'answered 000'" "yes/no" "$(grep -q 'no answer for loc/search within 25s' <<<"$OUT" && echo yes)/$(grep -q 'answered 000' <<<"$OUT" && echo yes || echo no)"
+check "no answer in time: said plainly, not 'answered 000'" "yes/no" "$(grep -q 'no answer for loc/search within 70s' <<<"$OUT" && echo yes)/$(grep -q 'answered 000' <<<"$OUT" && echo yes || echo no)"
+check "loc.search waits 70 s" "yes" "$(grep -q -- '--max-time 70 .*/v1/loc/search' "$TMP/log.argv" && echo yes)"
+run 200 https://gw.example "x"
+check "brave keeps 25 s" "yes" "$(grep -q -- '--max-time 25 .*/v1/brave/web' "$TMP/log.argv" && echo yes)"
+STUB_ENDPOINTS="$GRP" run 200 https://gw.example --records "x"
+check "--records: loc 70 s, nara 25 s, endpoints listing 25 s" "yes/yes/yes" "$(grep -q -- '--max-time 70 .*/v1/loc/search' "$TMP/log.argv" && echo yes)/$(grep -q -- '--max-time 25 .*/v1/nara/search' "$TMP/log.argv" && echo yes)/$(grep -q -- '--max-time 25 .*/v1/endpoints' "$TMP/log.argv" && echo yes)"
+RUNNER=fake-runner STUB_ENDPOINTS="$GRP" run 200 https://gw.example --endpoint loc.search "x"
+check "runner mode: loc.search waits 70 s" "yes" "$(grep -q -- '--max-time 70 .*/v1/loc/search' "$TMP/log.argv" && echo yes)"
+# Concurrency: with every source taking 2 s, --records must finish in about 2 s, not the 4 s of two in a row.
+s0=$SECONDS; STUB_SLOW=2 STUB_ENDPOINTS="$GRP" run 200 https://gw.example --records "x"; el=$((SECONDS-s0))
+check "--records sources run concurrently" "OK RESULTS/yes" "$(verdict)/$([ "$el" -lt 4 ] && echo yes)"
+check "--records output stays in source order" "yes" "$(grep '^== ' <<<"$OUT" | paste -sd' ' - | grep -q '^== nara.search == loc.search$' && echo yes)"
 run 502 https://gw.example --court "x"
 check "--court, gateway down: FAIL SEARCH_DOWN" "FAIL SEARCH_DOWN/1" "$(verdict)/$RC"
 run 200 https://gw.example --court --records "x"
