@@ -58,9 +58,10 @@ The gateway has more sources than these flags (single records such as `nara.reco
 added). `web-search endpoints` lists them all; call one with `--endpoint <id>`.
 
 ## Runbook
-1. Run `web-search "<query>"`. Add `--fresh d` (or `w`, `m`, `y`) for recent results, `-n 5` for fewer.
-2. Read the `verdict:` line. `verdict: OK` means the results above it are usable. If it is `verdict: OK LOCAL`,
-   go to step 3; otherwise go to step 4.
+1. For records, court, government or archive questions, start at step 5. Otherwise run `web-search "<query>"`.
+   Add `--fresh d` (or `w`, `m`, `y`) for recent results, `-n 5` for fewer.
+2. Read the `verdict:` line. If it is `verdict: FAIL`, go straight to step 6. If it is `verdict: OK LOCAL`, go to
+   step 3. Any other `verdict: OK` means the results above it are usable: go to step 4.
 3. `OK LOCAL`: use the library results above it, and start the answer by saying that they come from the offline
    library and may be dated (give the snapshot date if a `note:` line or the results show one).
    - Verdict says `web skipped: <reason>` (HTTP 203): also say that the web was not searched and why. Do not search
