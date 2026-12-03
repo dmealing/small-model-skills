@@ -30,8 +30,8 @@
 #   (provider_rate, provider_budget). This script never retries; a refused source is named in the verdict.
 # Every Brave query is a paid call. The gateway URL and how to get its token come only from the config
 # (WEB_SEARCH_GATEWAY_URL, and WEB_SEARCH_TOKEN_RUNNER + WEB_SEARCH_TOKEN_VAR or WEB_SEARCH_TOKEN_CMD). The
-# token is never printed and never put on a command line. There is no fallback search: when the gateway is not
-# set or does not answer, the verdict says so (FAIL REFUSED when it answered with a refusal such as an unknown
+# token is never printed and never put on a command line. There is no fallback search outside the gateway: when it
+# is not set or does not answer, the verdict says so (FAIL REFUSED when it answered with a refusal such as an unknown
 # parameter or an endpoint this caller may not call). A web search's verdict names the tier that answered:
 # OK RESULTS for the web, OK LOCAL for the offline library. A gateway that cannot send a web search to the web may
 # answer a caller who may call kiwix.search with HTTP 203 and `web_skipped: true`: offline-library results,
