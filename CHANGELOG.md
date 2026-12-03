@@ -40,7 +40,7 @@ All notable changes to this project are documented here. The format is based on
   there is no SearXNG search and no fallback search outside the gateway. The
   token comes from a secrets runner prefix (`WEB_SEARCH_TOKEN_RUNNER` + `WEB_SEARCH_TOKEN_VAR`) or a command
   (`WEB_SEARCH_TOKEN_CMD`), reaches curl on stdin only, and is never printed. Ends on a verdict (`OK RESULTS`,
-  `FAIL SEARCH_DOWN`, `FAIL NO_GATEWAY`, `FAIL PROBE_FAILED`). Test: `test/web-search-test.sh`.
+  `OK LOCAL`, `FAIL SEARCH_DOWN`, `FAIL NO_GATEWAY`, `FAIL PROBE_FAILED`). Test: `test/web-search-test.sh`.
 - **`claude-local` settings overlay** — `install.sh` deep-merges `~/.config/small-model-skills/settings.overlay.json`
   over the `settings.json` it copies into the curated home, then runs an optional `settings.overlay.jq` filter, so
   `claude-local`-only settings (skill overrides, `skillListingBudgetFraction`, dropped hooks) survive a re-install.
