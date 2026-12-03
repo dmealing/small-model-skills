@@ -15,7 +15,7 @@ config by itself and never prints the token.
   hits match the question, otherwise the web does. Time-sensitive queries (today, latest, news, prices, versions,
   `--fresh`) go straight to the web. When the gateway refuses the lookup (403/404), the plain search goes to Brave
   web. The verdict names the tier: `OK RESULTS` is the web, `OK LOCAL` is the offline library. Library results may
-  be dated: say in the answer that they came from the offline library. `--web` skips the library and searches Brave
+  be dated: say in the answer that they came from the offline library. `--brave` skips the library and searches Brave
   directly.
 - Every Brave search is a paid query. One search per question; refine the query rather than repeating it.
   Never loop searches, on any endpoint.
@@ -47,7 +47,7 @@ config by itself and never prints the token.
 | Flag | Use it for | Endpoints (free unless the listing says paid) |
 |---|---|---|
 | (none) | general and reference questions: library first, then the web | `/v1/lookup`: `kiwix.search` (free), else `brave.web` (paid per query) |
-| `--web`, `--news`, `--context` | the live web, recent news, page text | `brave.web`, `brave.news`, `brave.context` (paid per query) |
+| `--brave`, `--news`, `--context` | the live web, recent news, page text | `brave.web`, `brave.news`, `brave.context` (paid per query) |
 | `--records` | historical, archival and genealogy records, newspapers, people and places | `nara.search` (US National Archives), `loc.search` (Library of Congress), `openarch.search` (Open Archives, Dutch and Belgian civil records); Wikidata ids (`Q42,Q1339`) go to `wikidata.entity`, a SPARQL `SELECT` to `wikidata.sparql` |
 | `--court` | US court opinions and case law | `courtlistener.search` |
 | `--gov` | US government publications: Federal Register, Congressional bills and reports, CFR | `govinfo.search` |
@@ -67,7 +67,7 @@ added). `web-search endpoints` lists them all; call one with `--endpoint <id>`.
    - Verdict says `web skipped: <reason>` (HTTP 203): also say that the web was not searched and why. Do not search
      the web again. If the results do not answer the question, say that. Then go to step 8.
    - No `web skipped`: the library answered first. If its results do not answer the question, or it needs current
-     facts, and you have not retried yet, retry with `--web`, then go back to step 2. Otherwise go to step 7.
+     facts, and you have not retried yet, retry with `--brave`, then go back to step 2. Otherwise go to step 7.
 4. If the results are empty or off-target and you have not retried yet, retry with a better query, or with `--news`
    or `--context`, then go back to step 2. Steps 3 and 4 share one retry; never retry a second time.
 5. For records, court, government or archive questions, run `web-search --records "<query>"` (or `--court`,
@@ -83,7 +83,7 @@ added). `web-search endpoints` lists them all; call one with `--endpoint <id>`.
 8. End the answer with a `Sources:` list of the markdown links you actually used.
 
 ## Tools
-- `web-search [--web|--news|--context] [--fresh d|w|m|y] [-n N] "<query>"` — read-only search; plain is library first,
+- `web-search [--brave|--news|--context] [--fresh d|w|m|y] [-n N] "<query>"` — read-only search; plain is library first,
   the others go to the web (paid).
 - `web-search --records|--court|--gov "<query>"`, `web-search --archive "<url>"` — the source groups above, free;
   `-n N` caps the results per source. `--fresh` and `--arg` go with `--endpoint` only. With no query, the flag

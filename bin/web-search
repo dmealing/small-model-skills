@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
 # web-search — live search through a search gateway.
-# Usage: web-search [--web|--news|--context|--endpoint ID] [--fresh d|w|m|y] [-n N] [--arg KEY=VALUE]... <query...>
+# Usage: web-search [--brave|--news|--context|--endpoint ID] [--fresh d|w|m|y] [-n N] [--arg KEY=VALUE]... <query...>
 #        web-search --records|--court|--gov|--archive [-n N] [<query or url>]
 #        web-search endpoints
 #   default        library first: the gateway's /v1/lookup (the offline library, else Brave web); Brave web when
-#                  the gateway refuses the lookup (403/404). An --arg that lookup does not take goes to Brave web
-#                  directly.
-#   --web          Brave web search directly, without the library first
+#                  the gateway refuses the lookup (403/404). A plain search with --arg goes to Brave web directly.
+#   --brave        Brave web search directly, without the library first
 #   --news         gateway Brave news
 #   --context      gateway Brave LLM Context: page passages ready to read
-#   --brave        same as --web (kept so older prompts still work)
 #   --endpoint ID  any gateway endpoint by its id (nara.search -> /v1/nara/search); the query is sent as q,
 #                  each --arg as one more parameter. With --arg the query may be left out.
 #   endpoints      list the endpoints this caller may use (GET /v1/endpoints): free or paid, may the results
@@ -41,7 +39,7 @@ set -uo pipefail
 BIN_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"; . "$BIN_DIR/lib/common.sh"
 
 usage(){
-  echo "usage: web-search [--web|--news|--context|--endpoint ID] [--fresh d|w|m|y] [-n N] [--arg KEY=VALUE]... <query>" >&2
+  echo "usage: web-search [--brave|--news|--context|--endpoint ID] [--fresh d|w|m|y] [-n N] [--arg KEY=VALUE]... <query>" >&2
   echo "       web-search --records|--court|--gov|--archive [-n N] [<query or url>]" >&2
   echo "       web-search endpoints" >&2
   exit 2; }
@@ -50,7 +48,7 @@ ep=brave/web ep_set="" group="" fresh="" n=8 n_set="" list="" extra=()
 if [ $# -eq 1 ] && [ "$1" = endpoints ]; then list=1; shift; fi
 while [ $# -gt 0 ]; do
   case "$1" in
-    --web|--brave) ep=brave/web ep_set=1 ;; --news) ep=brave/news ep_set=1 ;; --context) ep=brave/context ep_set=1 ;;
+    --brave) ep=brave/web ep_set=1 ;; --news) ep=brave/news ep_set=1 ;; --context) ep=brave/context ep_set=1 ;;
     --endpoint) [ $# -ge 2 ] || usage
       [[ "$2" =~ ^[a-z0-9]+(\.[a-z0-9-]+)+$ ]] || { echo "web-search: --endpoint takes an id such as nara.search" >&2; exit 2; }
       ep="${2/./\/}" ep_set=1; shift ;;
@@ -67,7 +65,7 @@ while [ $# -gt 0 ]; do
   esac; shift
 done
 if [ -n "$group" ]; then
-  [ -z "$ep_set" ] || { echo "web-search: --$group picks its own endpoints; leave out --web, --news, --context, --brave and --endpoint" >&2; exit 2; }
+  [ -z "$ep_set" ] || { echo "web-search: --$group picks its own endpoints; leave out --brave, --news, --context and --endpoint" >&2; exit 2; }
   [ -z "$fresh" ] && [ ${#extra[@]} -eq 0 ] || { echo "web-search: --fresh and --arg go with --endpoint <id>, not --$group" >&2; exit 2; }
 fi
 [ -n "$list" ] || [ -n "$group" ] || [ $# -gt 0 ] || [ ${#extra[@]} -gt 0 ] || usage
@@ -118,7 +116,7 @@ gateway_fetch(){
   fi
   code="$(tail -n1 <<<"$out")"; body="$(sed '$d' <<<"$out")"; GW_CODE="$code" GW_BODY="$body"
   if [[ "$code" == 20[03] ]] && [ -n "$body" ]; then return 0; fi
-  case " ${GW_QUIET:-} " in *" $code "*) return 1 ;; esac
+  case " ${GW_QUIET:-} " in *" ${code:-000} "*) return 1 ;; esac
   case "$code" in
     401) echo "web-search: gateway refused the token ($code); check WEB_SEARCH_TOKEN_RUNNER/_VAR or WEB_SEARCH_TOKEN_CMD" >&2 ;;
     000|"") echo "web-search: gateway gave no answer for $label within ${tmo}s (not reachable, or the source is slow)" >&2 ;;
@@ -293,7 +291,7 @@ report_search(){
   elif [ "$(field tier)" = local ]; then
     smols_verdict OK LOCAL "gateway $ep answered from the local library"
     [ -z "$note" ] || printf 'note: %s\n' "$note"
-    smols_help "Tell the user these results are from the offline library and may be dated; if they do not answer, run once with --web"
+    smols_help "Tell the user these results are from the offline library and may be dated; if they do not answer, run once with --brave"
   else
     case "$ep" in lookup|brave/*) from=" from the web" ;; esac
     smols_verdict OK RESULTS "gateway $ep answered$from"
@@ -302,14 +300,7 @@ report_search(){
 }
 
 # Library first: a plain search goes to /v1/lookup.
-use_lookup=""
-if [ -z "$ep_set" ] && [ -n "$q" ]; then
-  use_lookup=1
-  for kv in ${extra[@]+"${extra[@]}"}; do
-    case "${kv%%=*}" in tier|fields|snippet_chars|deadline_ms|mode) ;; *) use_lookup="" ;; esac
-  done
-fi
-if [ -n "$use_lookup" ]; then
+if [ -z "$ep_set" ] && [ -n "$q" ] && [ ${#extra[@]} -eq 0 ]; then
   # A refused lookup (403 not allowed, 404 no such route) falls back to brave/web.
   GW_CODE=""
   if GW_QUIET="403 404" gateway_fetch "$GW/v1/lookup?$args" lookup; then ep=lookup; report_search; fi

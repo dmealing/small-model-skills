@@ -8,9 +8,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 - **`web-search` looks in the offline library first** — a plain search goes to the gateway's `/v1/lookup`, and to
-  Brave web when the gateway refuses the lookup (403/404) or an `--arg` is one lookup does not take. The verdict
-  names the tier that answered (`OK RESULTS` web, `OK LOCAL` library). New `--web` searches Brave directly;
-  `--brave` now means the same.
+  Brave web when the gateway refuses the lookup (403/404) or the search has an `--arg`. The verdict names the tier
+  that answered (`OK RESULTS` web, `OK LOCAL` library). `--brave` searches Brave web directly.
 
 ### Added
 - **`web-search` reports local-library answers** — when the gateway cannot send a web search to the web and answers

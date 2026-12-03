@@ -77,6 +77,8 @@ check "runner mode: runner token sent on stdin" "yes" "$(grep -q 'Authorization:
 check "runner mode: token never in argv" "no" "$(grep -q 'fake-run-456' "$TMP/log.argv" && echo yes || echo no)"
 RUNNER=dead-runner run 200 https://gw.example "x"
 check "dead runner: FAIL SEARCH_DOWN, no fallback" "FAIL SEARCH_DOWN/1" "$(verdict)/$RC"
+RUNNER=dead-runner run 200 https://gw.example --brave "x"
+check "dead runner, direct call: failure explained" "yes" "$(grep -q 'gave no answer for brave/web' <<<"$OUT" && echo yes)"
 
 run 502 https://gw.example "x"
 check "gateway down: FAIL SEARCH_DOWN exit 1" "FAIL SEARCH_DOWN/1" "$(verdict)/$RC"
@@ -120,8 +122,8 @@ check "library tier: results and note printed" "yes/yes" "$(grep -q 'Library hit
 STUB_LOOKUP=web run 200 https://gw.example --fresh w -n 3 "x"
 check "web tier: OK RESULTS, named" "yes" "$(grep -q '^verdict: OK RESULTS — gateway lookup answered from the web$' <<<"$OUT" && echo yes)"
 check "lookup gets count and freshness" "yes" "$(grep -q '/v1/lookup?q=x&max_results=3&format=toon&freshness=pw$' "$TMP/log.argv" && echo yes)"
-run 203 https://gw.example --web "x"
-check "203 from --web: web skipped" "OK LOCAL/yes" "$(verdict)/$(grep -q '(web skipped: offline)$' <<<"$OUT" && echo yes)"
+run 203 https://gw.example --brave "x"
+check "203 from --brave: web skipped" "OK LOCAL/yes" "$(verdict)/$(grep -q '(web skipped: offline)$' <<<"$OUT" && echo yes)"
 for code in 403 404; do
   STUB_LOOKUP=$code run 200 https://gw.example "x"
   check "lookup answers $code: brave/web, quietly" "OK RESULTS/0//v1/lookup /v1/brave/web/no" "$(verdict)/$RC/$(searches)/$(grep -q 'no lookup here' <<<"$OUT" && echo yes || echo no)"
@@ -130,16 +132,12 @@ STUB_LOOKUP=429 run 200 https://gw.example "x"
 check "lookup refused for quota: FAIL REFUSED, no second search" "FAIL REFUSED/1//v1/lookup/yes" "$(verdict)/$RC/$(searches)/$(grep -q 'no lookup here' <<<"$OUT" && echo yes)"
 STUB_LOOKUP=503 run 200 https://gw.example "x"
 check "lookup down: FAIL SEARCH_DOWN, no second search" "FAIL SEARCH_DOWN//v1/lookup" "$(verdict)/$(searches)"
-for flag in --web --brave; do
-  run 200 https://gw.example $flag "x"
-  check "$flag goes straight to brave/web, one call" "/v1/brave/web/1" "$(searches)/$(wc -l < "$TMP/log.argv" | tr -d ' ')"
-done
+run 200 https://gw.example --brave "x"
+check "--brave goes straight to brave/web, one call" "/v1/brave/web/1" "$(searches)/$(wc -l < "$TMP/log.argv" | tr -d ' ')"
 run 200 https://gw.example --news "x"
 check "--news skips lookup" "/v1/brave/news" "$(searches)"
 run 200 https://gw.example --arg country=us "x"
-check "an --arg lookup does not take: brave/web" "/v1/brave/web" "$(searches)"
-STUB_LOOKUP=local run 200 https://gw.example --arg tier=local "x"
-check "--arg tier goes to lookup" "yes" "$(grep -q '/v1/lookup?q=x&max_results=8&format=toon&tier=local$' "$TMP/log.argv" && echo yes)"
+check "a plain search with --arg: brave/web" "/v1/brave/web" "$(searches)"
 
 echo "web-search endpoints"
 EPS='{"caller":"agents","endpoints":[
@@ -246,7 +244,7 @@ check "group listing keeps only the group's rows" "yes/no" "$(grep -q '^endpoint
 run 000 https://gw.example --endpoint loc.search "x"
 check "no answer in time: said plainly, not 'answered 000'" "yes/no" "$(grep -q 'no answer for loc/search within 70s' <<<"$OUT" && echo yes)/$(grep -q 'answered 000' <<<"$OUT" && echo yes || echo no)"
 check "loc.search waits 70 s" "yes" "$(grep -q -- '--max-time 70 .*/v1/loc/search' "$TMP/log.argv" && echo yes)"
-run 200 https://gw.example --web "x"
+run 200 https://gw.example --brave "x"
 check "brave keeps 25 s" "yes" "$(grep -q -- '--max-time 25 .*/v1/brave/web' "$TMP/log.argv" && echo yes)"
 STUB_ENDPOINTS="$GRP" run 200 https://gw.example --records "x"
 check "--records: loc 70 s, nara 25 s, endpoints listing 25 s" "yes/yes/yes" "$(grep -q -- '--max-time 70 .*/v1/loc/search' "$TMP/log.argv" && echo yes)/$(grep -q -- '--max-time 25 .*/v1/nara/search' "$TMP/log.argv" && echo yes)/$(grep -q -- '--max-time 25 .*/v1/endpoints' "$TMP/log.argv" && echo yes)"
