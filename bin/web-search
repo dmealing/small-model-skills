@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # web-search — live search through a search gateway.
-# Usage: web-search [--news|--context|--endpoint ID] [--fresh d|w|m|y] [-n N] [--arg KEY=VALUE]... <query...>
+# Usage: web-search [--web|--news|--context|--endpoint ID] [--fresh d|w|m|y] [-n N] [--arg KEY=VALUE]... <query...>
 #        web-search --records|--court|--gov|--archive [-n N] [<query or url>]
 #        web-search endpoints
-#   default        gateway Brave web search
+#   default        library first: the gateway's /v1/lookup (the offline library, else Brave web) when GET
+#                  /v1/endpoints shows kiwix.search and brave.web served and the gateway does not refuse the
+#                  lookup (403/404); otherwise Brave web directly. An --arg that lookup does not take also goes
+#                  to Brave web directly.
+#   --web          Brave web search directly, without the library first
 #   --news         gateway Brave news
 #   --context      gateway Brave LLM Context: page passages ready to read
-#   --brave        the default (kept so older prompts still work)
+#   --brave        same as --web (kept so older prompts still work)
 #   --endpoint ID  any gateway endpoint by its id (nara.search -> /v1/nara/search); the query is sent as q,
 #                  each --arg as one more parameter. With --arg the query may be left out.
 #   endpoints      list the endpoints this caller may use (GET /v1/endpoints): free or paid, may the results
@@ -29,13 +33,16 @@
 # (WEB_SEARCH_GATEWAY_URL, and WEB_SEARCH_TOKEN_RUNNER + WEB_SEARCH_TOKEN_VAR or WEB_SEARCH_TOKEN_CMD). The
 # token is never printed and never put on a command line. There is no fallback search: when the gateway is not
 # set or does not answer, the verdict says so (FAIL REFUSED when it answered with a refusal such as an unknown
-# parameter or an endpoint this caller may not call). Read-only. Exit: 0 results printed, 1 no search answered,
-# 2 usage error.
+# parameter or an endpoint this caller may not call). A web search's verdict names the tier that answered:
+# OK RESULTS for the web, OK LOCAL for the offline library. A gateway that cannot send a web search to the web may
+# answer a caller who may call kiwix.search with HTTP 203 and `web_skipped: true`: offline-library results,
+# printed as usual, ending on OK LOCAL with the reason (offline, provider_budget, caller_quota, rate_limited)
+# and the gateway's note. Read-only. Exit: 0 results printed, 1 no search answered, 2 usage error.
 set -uo pipefail
 BIN_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"; . "$BIN_DIR/lib/common.sh"
 
 usage(){
-  echo "usage: web-search [--news|--context|--endpoint ID] [--fresh d|w|m|y] [-n N] [--arg KEY=VALUE]... <query>" >&2
+  echo "usage: web-search [--web|--news|--context|--endpoint ID] [--fresh d|w|m|y] [-n N] [--arg KEY=VALUE]... <query>" >&2
   echo "       web-search --records|--court|--gov|--archive [-n N] [<query or url>]" >&2
   echo "       web-search endpoints" >&2
   exit 2; }
@@ -44,7 +51,7 @@ ep=brave/web ep_set="" group="" fresh="" n=8 n_set="" list="" extra=()
 if [ $# -eq 1 ] && [ "$1" = endpoints ]; then list=1; shift; fi
 while [ $# -gt 0 ]; do
   case "$1" in
-    --brave) ep=brave/web ep_set=1 ;; --news) ep=brave/news ep_set=1 ;; --context) ep=brave/context ep_set=1 ;;
+    --web|--brave) ep=brave/web ep_set=1 ;; --news) ep=brave/news ep_set=1 ;; --context) ep=brave/context ep_set=1 ;;
     --endpoint) [ $# -ge 2 ] || usage
       [[ "$2" =~ ^[a-z0-9]+(\.[a-z0-9-]+)+$ ]] || { echo "web-search: --endpoint takes an id such as nara.search" >&2; exit 2; }
       ep="${2/./\/}" ep_set=1; shift ;;
@@ -61,7 +68,7 @@ while [ $# -gt 0 ]; do
   esac; shift
 done
 if [ -n "$group" ]; then
-  [ -z "$ep_set" ] || { echo "web-search: --$group picks its own endpoints; leave out --news, --context, --brave and --endpoint" >&2; exit 2; }
+  [ -z "$ep_set" ] || { echo "web-search: --$group picks its own endpoints; leave out --web, --news, --context, --brave and --endpoint" >&2; exit 2; }
   [ -z "$fresh" ] && [ ${#extra[@]} -eq 0 ] || { echo "web-search: --fresh and --arg go with --endpoint <id>, not --$group" >&2; exit 2; }
 fi
 [ -n "$list" ] || [ -n "$group" ] || [ $# -gt 0 ] || [ ${#extra[@]} -gt 0 ] || usage
@@ -91,7 +98,7 @@ call_timeout(){ # call_timeout <url>: the --max-time for it
   echo "$t"
 }
 
-# gateway_fetch <url> <label>: sets GW_CODE and GW_BODY; returns 0 on HTTP 200 with a body, else explains on
+# gateway_fetch <url> <label>: sets GW_CODE and GW_BODY; returns 0 on any HTTP 2xx with a body, else explains on
 # stderr and returns 1. gateway_get does the same and prints the body.
 # Token sources, first set wins:
 #   WEB_SEARCH_TOKEN_RUNNER  a secrets runner prefix (it runs the command after it with the secret in its
@@ -111,7 +118,8 @@ gateway_fetch(){
     out="$(_WEB_SEARCH_TOKEN="$tok" bash -c "$GW_REQ" _ _WEB_SEARCH_TOKEN "$WEB_SEARCH_AGENT" "$url" "$tmo" 2>/dev/null </dev/null)"
   fi
   code="$(tail -n1 <<<"$out")"; body="$(sed '$d' <<<"$out")"; GW_CODE="$code" GW_BODY="$body"
-  if [ "$code" = 200 ] && [ -n "$body" ]; then return 0; fi
+  if [[ "$code" == 2[0-9][0-9] ]] && [ -n "$body" ]; then return 0; fi
+  case " ${GW_QUIET:-} " in *" $code "*) return 1 ;; esac
   case "$code" in
     401) echo "web-search: gateway refused the token ($code); check WEB_SEARCH_TOKEN_RUNNER/_VAR or WEB_SEARCH_TOKEN_CMD" >&2 ;;
     000|"") echo "web-search: gateway gave no answer for $label within ${tmo}s (not reachable, or the source is slow)" >&2 ;;
@@ -269,8 +277,51 @@ case "$ep" in brave/*) args="${args}max_results=$n&" ;; *) [ -z "$n_set" ] || ar
 args="${args}format=toon"
 [ -z "$fresh" ] || args="$args&freshness=p$fresh"
 for kv in ${extra[@]+"${extra[@]}"}; do args="$args&${kv%%=*}=$(uri "${kv#*=}")"; done
-GW_CODE=""
-if gateway_get "$GW/v1/$ep?$args" "$ep"; then smols_verdict OK RESULTS "gateway $ep answered"; exit 0; fi
+# field <key>: a top-level value of the TOON reply in GW_BODY, without its surrounding quotes.
+field(){ sed -n "s/^$1: //p" <<<"$GW_BODY" | head -n1 | sed 's/^"\(.*\)"$/\1/; s/\\"/"/g'; }
+
+# report_search: prints the reply in GW_BODY and the verdict naming the tier that answered, then exits 0.
+report_search(){
+  local note reason from=""
+  note="$(field note)"
+  printf '%s\n' "$GW_BODY"
+  # 203 + web_skipped: the gateway could not search the web and answered from its offline library instead.
+  if [ "$GW_CODE" = 203 ] && [ "$(field web_skipped)" = true ]; then
+    reason="$(field reason)"
+    smols_verdict OK LOCAL "local library results, the web was not searched (web skipped: ${reason:-reason not given})"
+    [ -z "$note" ] || printf 'note: %s\n' "$note"
+    smols_help "Tell the user these results are from the offline library and may be dated; do not retry the web"
+  elif [ "$(field tier)" = local ]; then
+    smols_verdict OK LOCAL "gateway $ep answered from the local library"
+    [ -z "$note" ] || printf 'note: %s\n' "$note"
+    smols_help "Tell the user these results are from the offline library and may be dated; if they do not answer, run once with --web"
+  else
+    case "$ep" in lookup|brave/*) from=" from the web" ;; esac
+    smols_verdict OK RESULTS "gateway $ep answered$from"
+  fi
+  exit 0
+}
+
+# Library first: a plain search goes to /v1/lookup when this caller may use both of its rungs.
+use_lookup=""
+if [ -z "$ep_set" ] && [ -n "$q" ]; then
+  use_lookup=1
+  for kv in ${extra[@]+"${extra[@]}"}; do
+    case "${kv%%=*}" in tier|fields|snippet_chars|deadline_ms|mode) ;; *) use_lookup="" ;; esac
+  done
+fi
+# An unreadable listing is not reported here: the brave/web call below says what is wrong.
+if [ -n "$use_lookup" ] && [ "$(offered_ids kiwix.search brave.web 2>/dev/null | wc -l)" -eq 2 ]; then
+  # Lookup permission is not a row of that listing: a refusal (403, or 404 for no such route) falls back.
+  GW_CODE=""
+  if GW_QUIET="403 404" gateway_fetch "$GW/v1/lookup?$args" lookup; then ep=lookup; report_search; fi
+  case "$GW_CODE" in 403|404) ;; *) ep=lookup ;; esac
+fi
+
+if [ "$ep" != lookup ]; then
+  GW_CODE=""
+  if gateway_fetch "$GW/v1/$ep?$args" "$ep"; then report_search; fi
+fi
 case "$GW_CODE" in
   400|403|404|405|409|422|429) smols_verdict FAIL REFUSED "the search gateway refused this $ep request ($GW_CODE); see the lines above"
     smols_help "Run 'web-search endpoints' to see what this caller may call"; exit 1 ;;

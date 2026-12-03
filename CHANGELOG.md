@@ -6,7 +6,17 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+- **`web-search` looks in the offline library first** — a plain search goes to the gateway's `/v1/lookup` when
+  `GET /v1/endpoints` shows `kiwix.search` and `brave.web` served, and to Brave web otherwise or when the gateway
+  refuses the lookup. The verdict names the tier that answered (`OK RESULTS` web, `OK LOCAL` library). New `--web`
+  searches Brave directly; `--brave` now means the same.
+
 ### Added
+- **`web-search` reports local-library answers** — when the gateway cannot send a web search to the web and answers
+  HTTP 203 with `web_skipped: true`, the results are printed and the run ends on `OK LOCAL`, naming the reason
+  (`offline`, `provider_budget`, `caller_quota`, `rate_limited`), followed by the gateway's note. Any HTTP 2xx now
+  counts as an answer (203 used to read as a failure). The skill says to tell the user and not to retry the web.
 - **`web-search --records`, `--court`, `--gov`, `--archive`** — source flags over the gateway's free sources.
   `--records` calls `nara.search`, `loc.search` and `openarch.search` (a Wikidata id list goes to `wikidata.entity`,
   a SPARQL `SELECT` to `wikidata.sparql`); `--court` calls `courtlistener.search`; `--gov` calls `govinfo.search`;
@@ -26,8 +36,8 @@ All notable changes to this project are documented here. The format is based on
 - **`SMOLS_GLOBAL_SKILLS`** — config line (or env) naming skills that `install.sh` also installs in
   `~/.claude/skills` under the local skill scope, instead of scrubbing them, e.g. `SMOLS_GLOBAL_SKILLS="web-search"`.
 - **`web-search` skill + wrapper** — live web search through a search gateway (`WEB_SEARCH_GATEWAY_URL`), Brave
-  web search (`brave/web`) by default; `--news` and `--context` use the gateway's other Brave endpoints, `--brave`
-  is an alias of the default. Every query is a paid Brave call; there is no SearXNG search and no fallback. The
+  web search (`brave/web`); `--news` and `--context` use the gateway's other Brave endpoints. Every Brave query is a paid call;
+  there is no SearXNG search and no fallback search outside the gateway. The
   token comes from a secrets runner prefix (`WEB_SEARCH_TOKEN_RUNNER` + `WEB_SEARCH_TOKEN_VAR`) or a command
   (`WEB_SEARCH_TOKEN_CMD`), reaches curl on stdin only, and is never printed. Ends on a verdict (`OK RESULTS`,
   `FAIL SEARCH_DOWN`, `FAIL NO_GATEWAY`, `FAIL PROBE_FAILED`). Test: `test/web-search-test.sh`.

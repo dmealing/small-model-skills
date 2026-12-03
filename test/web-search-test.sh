@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # web-search test — runs bin/web-search against a stub curl (no network) and checks gateway use, the
-# Brave default, the endpoints listing, the --endpoint pass-through, the --records/--court/--gov/--archive groups, the token path (stdin only, never argv or output), no SearXNG fallback, and the verdicts.
+# library-first lookup and its Brave fallback, the endpoints listing, the --endpoint pass-through, the --records/--court/--gov/--archive groups, the token path (stdin only, never argv or output), no SearXNG fallback, HTTP 203 local-library answers, and the verdicts.
 # Fake values only.
 set -uo pipefail
 REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
@@ -26,6 +26,11 @@ case "$url" in
     if [ -n "${STUB_EMPTY:-}" ] && [[ "$url" == *"$STUB_EMPTY"* ]]; then printf 'q: x\nstatus: ok\nprovider: p\ncost: $0.0000\nresults: "0 results for '"'"'x'"'"' (no capture)"\nbudget: ok\nstore: no\n200'
     elif [ -n "${STUB_NONE:-}" ] && [[ "$url" == *"$STUB_NONE"* ]]; then printf 'q: x\nstatus: ok\nprovider: p\ncost: $0.0000\nbudget: ok\nstore: no\n200'
     elif [ -n "${STUB_429:-}" ] && [[ "$url" == *"$STUB_429"* ]]; then printf 'error:\n  code: provider_rate\n  message: quota reached\n429'
+    elif [ -n "${STUB_LOOKUP:-}" ] && [[ "$url" == *"/v1/lookup?"* ]]; then
+      if [ "$STUB_LOOKUP" = local ]; then printf 'q: x\nstatus: ok\ntier: local\nanswered_by: kiwix.search\nnote: "weak local result"\nresults[1]{n,title,host,snippet,url}:\n  1,Library hit,library.example,snip,https://library.example\n200'
+      elif [ "$STUB_LOOKUP" = web ]; then printf 'q: x\nstatus: ok\ntier: web\nanswered_by: brave.web\nresults[1]{n,title,host,snippet,url}:\n  1,Gw hit,example.org,snip,https://example.org\n200'
+      else printf 'error: "forbidden: no lookup here"\n%s' "$STUB_LOOKUP"; fi
+    elif [ "$STUB_GW" = 203 ]; then printf 'q: x\nstatus: ok\nprovider: kiwix.search\nresults[1]{n,title,host,snippet,url}:\n  1,Library hit,library.example,snip,https://library.example\n%s203' "${STUB_SKIP-$'web_skipped: true\nreason: offline\nnote: "the web was not searched (no internet); local library snapshot of 2026-01-01"\ntier: local\nanswered_by: kiwix.search\n'}"
     elif [ "$STUB_GW" = 200 ]; then printf 'q: x\nstatus: ok\nprovider: p\ncost: $0.0000\nresults[1]{n,title,host,snippet,url}:\n  1,Gw hit,example.org,snip,https://example.org\nbudget: ok\nstore: no\n200'
     elif [ "$STUB_GW" = 400 ]; then printf 'error:\n  code: invalid_request\n  message: unknown parameter zz\n400'
     elif [ "$STUB_GW" = 403 ]; then printf 'error:\n  code: forbidden\n  message: caller agents may not call nara.search\n403'
@@ -75,7 +80,7 @@ check "dead runner: FAIL SEARCH_DOWN, no fallback" "FAIL SEARCH_DOWN/1" "$(verdi
 
 run 502 https://gw.example "x"
 check "gateway down: FAIL SEARCH_DOWN exit 1" "FAIL SEARCH_DOWN/1" "$(verdict)/$RC"
-check "gateway down: no fallback search" "1" "$(wc -l < "$TMP/log.argv" | tr -d ' ')"
+check "gateway down: one search, no fallback search" "1" "$(grep -vc '/v1/endpoints$' "$TMP/log.argv")"
 run 401 https://gw.example "x"
 check "token refused: named in output" "yes" "$(grep -q 'refused the token (401)' <<<"$OUT" && echo yes)"
 run 200 "" "x"
@@ -87,6 +92,51 @@ run 200 "" --fresh q "x"
 check "bad --fresh: usage exit 2" "2" "$RC"
 run 200 ""
 check "no query: usage exit 2" "2" "$RC"
+
+echo "web-search 203 (web skipped, local library)"
+run 203 https://gw.example "x"
+check "203: OK LOCAL exit 0" "OK LOCAL/0" "$(verdict)/$RC"
+check "203: results printed" "yes" "$(grep -q 'Library hit' <<<"$OUT" && echo yes)"
+check "203: verdict says local, web not searched, why" "yes" "$(grep -q '^verdict: OK LOCAL — local library results, the web was not searched (web skipped: offline)$' <<<"$OUT" && echo yes)"
+check "203: gateway's note printed, unquoted" "yes" "$(grep -q '^note: the web was not searched (no internet); local library snapshot of 2026-01-01$' <<<"$OUT" && echo yes)"
+check "203: one search, no retry" "1" "$(grep -vc '/v1/endpoints$' "$TMP/log.argv")"
+STUB_SKIP=$'web_skipped: true\nreason: caller_quota\n' run 203 https://gw.example "x"
+check "203: reason follows the gateway" "yes" "$(grep -q '(web skipped: caller_quota)$' <<<"$OUT" && echo yes)"
+STUB_SKIP='' run 203 https://gw.example "x"
+check "203 without web_skipped: a plain success" "OK RESULTS/0" "$(verdict)/$RC"
+
+echo "web-search library first (/v1/lookup)"
+LIB='{"caller":"agents","endpoints":[{"id":"brave.web","served":true},{"id":"kiwix.search","served":true}]}'
+searches(){ grep -o '/v1/[a-z/]*?' "$TMP/log.argv" | tr -d '?' | paste -sd' ' -; }
+STUB_ENDPOINTS="$LIB" STUB_LOOKUP=local run 200 https://gw.example "x"
+check "plain search goes to lookup" "/v1/lookup" "$(searches)"
+check "library tier: OK LOCAL, named" "OK LOCAL/0/yes" "$(verdict)/$RC/$(grep -q '^verdict: OK LOCAL — gateway lookup answered from the local library$' <<<"$OUT" && echo yes)"
+check "library tier: results and note printed" "yes/yes" "$(grep -q 'Library hit' <<<"$OUT" && echo yes)/$(grep -q '^note: weak local result$' <<<"$OUT" && echo yes)"
+STUB_ENDPOINTS="$LIB" STUB_LOOKUP=web run 200 https://gw.example --fresh w -n 3 "x"
+check "web tier: OK RESULTS, named" "yes" "$(grep -q '^verdict: OK RESULTS — gateway lookup answered from the web$' <<<"$OUT" && echo yes)"
+check "lookup gets count and freshness" "yes" "$(grep -q '/v1/lookup?q=x&max_results=3&format=toon&freshness=pw$' "$TMP/log.argv" && echo yes)"
+STUB_ENDPOINTS="$LIB" run 203 https://gw.example "x"
+check "203 from lookup: web skipped" "OK LOCAL/yes" "$(verdict)/$(grep -q '(web skipped: offline)$' <<<"$OUT" && echo yes)"
+for code in 403 404; do
+  STUB_ENDPOINTS="$LIB" STUB_LOOKUP=$code run 200 https://gw.example "x"
+  check "lookup answers $code: brave/web, quietly" "OK RESULTS/0//v1/lookup /v1/brave/web/no" "$(verdict)/$RC/$(searches)/$(grep -q 'no lookup here' <<<"$OUT" && echo yes || echo no)"
+done
+STUB_ENDPOINTS="$LIB" STUB_LOOKUP=429 run 200 https://gw.example "x"
+check "lookup refused for quota: FAIL REFUSED, no second search" "FAIL REFUSED/1//v1/lookup/yes" "$(verdict)/$RC/$(searches)/$(grep -q 'no lookup here' <<<"$OUT" && echo yes)"
+STUB_ENDPOINTS="$LIB" STUB_LOOKUP=503 run 200 https://gw.example "x"
+check "lookup down: FAIL SEARCH_DOWN, no second search" "FAIL SEARCH_DOWN//v1/lookup" "$(verdict)/$(searches)"
+STUB_ENDPOINTS='{"caller":"w","endpoints":[{"id":"brave.web","served":true}]}' run 200 https://gw.example "x"
+check "no kiwix.search listed: brave/web" "/v1/brave/web" "$(searches)"
+for flag in --web --brave; do
+  STUB_ENDPOINTS="$LIB" run 200 https://gw.example $flag "x"
+  check "$flag goes straight to brave/web, no listing" "/v1/brave/web/1" "$(searches)/$(wc -l < "$TMP/log.argv" | tr -d ' ')"
+done
+STUB_ENDPOINTS="$LIB" run 200 https://gw.example --news "x"
+check "--news skips lookup" "/v1/brave/news" "$(searches)"
+STUB_ENDPOINTS="$LIB" run 200 https://gw.example --arg country=us "x"
+check "an --arg lookup does not take: brave/web" "/v1/brave/web" "$(searches)"
+STUB_ENDPOINTS="$LIB" STUB_LOOKUP=local run 200 https://gw.example --arg tier=local "x"
+check "--arg tier goes to lookup" "yes" "$(grep -q '/v1/lookup?q=x&max_results=8&format=toon&tier=local$' "$TMP/log.argv" && echo yes)"
 
 echo "web-search endpoints"
 EPS='{"caller":"agents","endpoints":[
