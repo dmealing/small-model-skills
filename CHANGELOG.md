@@ -7,16 +7,17 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Changed
-- **`web-search` looks in the offline library first** — a plain search goes to the gateway's `/v1/lookup` when
-  `GET /v1/endpoints` shows `kiwix.search` and `brave.web` served, and to Brave web otherwise or when the gateway
-  refuses the lookup. The verdict names the tier that answered (`OK RESULTS` web, `OK LOCAL` library). New `--web`
-  searches Brave directly; `--brave` now means the same.
+- **`web-search` looks in the offline library first** — a plain search goes to the gateway's `/v1/lookup`, and to
+  Brave web when the gateway refuses the lookup (403/404) or an `--arg` is one lookup does not take. The verdict
+  names the tier that answered (`OK RESULTS` web, `OK LOCAL` library). New `--web` searches Brave directly;
+  `--brave` now means the same.
 
 ### Added
 - **`web-search` reports local-library answers** — when the gateway cannot send a web search to the web and answers
   HTTP 203 with `web_skipped: true`, the results are printed and the run ends on `OK LOCAL`, naming the reason
-  (`offline`, `provider_budget`, `caller_quota`, `rate_limited`), followed by the gateway's note. Any HTTP 2xx now
-  counts as an answer (203 used to read as a failure). The skill says to tell the user and not to retry the web.
+  (`offline`, `provider_budget`, `caller_quota`, `rate_limited`), followed by the gateway's note. HTTP 203 now
+  counts as an answer, as 200 does (it used to read as a failure). The skill says to tell the user and not to retry
+  the web.
 - **`web-search --records`, `--court`, `--gov`, `--archive`** — source flags over the gateway's free sources.
   `--records` calls `nara.search`, `loc.search` and `openarch.search` (a Wikidata id list goes to `wikidata.entity`,
   a SPARQL `SELECT` to `wikidata.sparql`); `--court` calls `courtlistener.search`; `--gov` calls `govinfo.search`;

@@ -3,10 +3,9 @@
 # Usage: web-search [--web|--news|--context|--endpoint ID] [--fresh d|w|m|y] [-n N] [--arg KEY=VALUE]... <query...>
 #        web-search --records|--court|--gov|--archive [-n N] [<query or url>]
 #        web-search endpoints
-#   default        library first: the gateway's /v1/lookup (the offline library, else Brave web) when GET
-#                  /v1/endpoints shows kiwix.search and brave.web served and the gateway does not refuse the
-#                  lookup (403/404); otherwise Brave web directly. An --arg that lookup does not take also goes
-#                  to Brave web directly.
+#   default        library first: the gateway's /v1/lookup (the offline library, else Brave web); Brave web when
+#                  the gateway refuses the lookup (403/404). An --arg that lookup does not take goes to Brave web
+#                  directly.
 #   --web          Brave web search directly, without the library first
 #   --news         gateway Brave news
 #   --context      gateway Brave LLM Context: page passages ready to read
@@ -98,7 +97,7 @@ call_timeout(){ # call_timeout <url>: the --max-time for it
   echo "$t"
 }
 
-# gateway_fetch <url> <label>: sets GW_CODE and GW_BODY; returns 0 on any HTTP 2xx with a body, else explains on
+# gateway_fetch <url> <label>: sets GW_CODE and GW_BODY; returns 0 on HTTP 200 or 203 with a body, else explains on
 # stderr and returns 1. gateway_get does the same and prints the body.
 # Token sources, first set wins:
 #   WEB_SEARCH_TOKEN_RUNNER  a secrets runner prefix (it runs the command after it with the secret in its
@@ -118,7 +117,7 @@ gateway_fetch(){
     out="$(_WEB_SEARCH_TOKEN="$tok" bash -c "$GW_REQ" _ _WEB_SEARCH_TOKEN "$WEB_SEARCH_AGENT" "$url" "$tmo" 2>/dev/null </dev/null)"
   fi
   code="$(tail -n1 <<<"$out")"; body="$(sed '$d' <<<"$out")"; GW_CODE="$code" GW_BODY="$body"
-  if [[ "$code" == 2[0-9][0-9] ]] && [ -n "$body" ]; then return 0; fi
+  if [[ "$code" == 20[03] ]] && [ -n "$body" ]; then return 0; fi
   case " ${GW_QUIET:-} " in *" $code "*) return 1 ;; esac
   case "$code" in
     401) echo "web-search: gateway refused the token ($code); check WEB_SEARCH_TOKEN_RUNNER/_VAR or WEB_SEARCH_TOKEN_CMD" >&2 ;;
@@ -302,7 +301,7 @@ report_search(){
   exit 0
 }
 
-# Library first: a plain search goes to /v1/lookup when this caller may use both of its rungs.
+# Library first: a plain search goes to /v1/lookup.
 use_lookup=""
 if [ -z "$ep_set" ] && [ -n "$q" ]; then
   use_lookup=1
@@ -310,9 +309,8 @@ if [ -z "$ep_set" ] && [ -n "$q" ]; then
     case "${kv%%=*}" in tier|fields|snippet_chars|deadline_ms|mode) ;; *) use_lookup="" ;; esac
   done
 fi
-# An unreadable listing is not reported here: the brave/web call below says what is wrong.
-if [ -n "$use_lookup" ] && [ "$(offered_ids kiwix.search brave.web 2>/dev/null | wc -l)" -eq 2 ]; then
-  # Lookup permission is not a row of that listing: a refusal (403, or 404 for no such route) falls back.
+if [ -n "$use_lookup" ]; then
+  # A refused lookup (403 not allowed, 404 no such route) falls back to brave/web.
   GW_CODE=""
   if GW_QUIET="403 404" gateway_fetch "$GW/v1/lookup?$args" lookup; then ep=lookup; report_search; fi
   case "$GW_CODE" in 403|404) ;; *) ep=lookup ;; esac

@@ -11,11 +11,12 @@ config by itself and never prints the token.
 
 ## Rules
 - Use the `web-search` wrapper; never hand-build a `curl` to the gateway.
-- A plain search looks in the offline library first, where this caller may (the gateway's `/v1/lookup`): the
-  library answers when its hits match the question, otherwise the web does. Time-sensitive queries (today, latest,
-  news, prices, versions, `--fresh`) go straight to the web. The verdict names the tier: `OK RESULTS` is the web,
-  `OK LOCAL` is the offline library. Library results may be dated: say in the answer that they came from the
-  offline library. `--web` skips the library and searches Brave directly.
+- A plain search looks in the offline library first (the gateway's `/v1/lookup`): the library answers when its
+  hits match the question, otherwise the web does. Time-sensitive queries (today, latest, news, prices, versions,
+  `--fresh`) go straight to the web. When the gateway refuses the lookup (403/404), the plain search goes to Brave
+  web. The verdict names the tier: `OK RESULTS` is the web, `OK LOCAL` is the offline library. Library results may
+  be dated: say in the answer that they came from the offline library. `--web` skips the library and searches Brave
+  directly.
 - Every Brave search is a paid query. One search per question; refine the query rather than repeating it.
   Never loop searches, on any endpoint.
 - `verdict: OK LOCAL` with `web skipped:` means the gateway answered HTTP 203: the web could **not** be searched,
@@ -65,8 +66,9 @@ added). `web-search endpoints` lists them all; call one with `--endpoint <id>`.
    - Verdict says `web skipped: <reason>` (HTTP 203): also say that the web was not searched and why. Do not search
      the web again. If the results do not answer the question, say that. Then go to step 8.
    - No `web skipped`: the library answered first. If its results do not answer the question, or it needs current
-     facts, run once with `--web`. Then go to step 7.
-4. If the results are empty or off-target, run once more with a better query, or with `--news` or `--context`.
+     facts, and you have not retried yet, retry with `--web`, then go back to step 2. Otherwise go to step 7.
+4. If the results are empty or off-target and you have not retried yet, retry with a better query, or with `--news`
+   or `--context`, then go back to step 2. Steps 3 and 4 share one retry; never retry a second time.
 5. For records, court, government or archive questions, run `web-search --records "<query>"` (or `--court`,
    `--gov`, `--archive <url>`). Each source's results come under a `== <id>` line; the verdict names the ones that
    answered and the ones that failed. To follow one result up (a docket, a package, one record), run
