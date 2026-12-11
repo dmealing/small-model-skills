@@ -14,10 +14,33 @@ rows="$(smols_procs_aged)"
 smols_line "thresholds" "cpu > ${RUNAWAY_CPU_PCT}%  AND  age > ${RUNAWAY_AGE_HOURS}h"
 
 smols_sec "runaway candidates (high CPU AND aged)"
-runaway="$(printf '%s\n' "$rows" | awk -v c="$RUNAWAY_CPU_PCT" -v a="$age_limit" '$3+0>c && $2+0>a')"
-if [ -n "$runaway" ]; then
-  printf '%s\n' "$runaway" | awk '{comm=$6; for(i=7;i<=NF;i++)comm=comm" "$i; h=int($2/3600); printf "%s,%s,%.0f%%,%.0f%%,%s,%sh\n",$1,comm,$3,$4,$5,h}' \
-    | smols_toon runaway pid,comm,cpu,mem,stat,age
+candidates="$(printf '%s\n' "$rows" | awk -v c="$RUNAWAY_CPU_PCT" -v a="$age_limit" '$3+0>c && $2+0>a')"
+runaway=""
+runaway_rows=""
+any_expected=0
+if [ -n "$candidates" ]; then
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    read -r pid age cpu mem stat comm <<<"$line"
+    row="$(awk -v pid="$pid" -v comm="$comm" -v cpu="$cpu" -v mem="$mem" -v stat="$stat" -v age="$age" \
+      'BEGIN{gsub(/,/,"_",comm); printf "%s,%s,%.0f%%,%.0f%%,%s,%dh", pid, comm, cpu, mem, stat, int(age/3600)}')"
+    if smols_cpu_hog_expected "$pid" "$comm"; then
+      any_expected=1
+      runaway_rows="${runaway_rows}${row},expected"$'\n'
+    else
+      runaway="${runaway}${line}"$'\n'
+      runaway_rows="${runaway_rows}${row},-"$'\n'
+    fi
+  done <<EOF
+$candidates
+EOF
+fi
+if [ -n "$runaway_rows" ]; then
+  if [ "$any_expected" = 1 ]; then
+    printf '%s' "$runaway_rows" | smols_toon runaway pid,comm,cpu,mem,stat,age,note
+  else
+    printf '%s' "$runaway_rows" | sed 's/,-$//' | smols_toon runaway pid,comm,cpu,mem,stat,age
+  fi
 else
   echo "  (none — no process is both hot and long-running)"
 fi

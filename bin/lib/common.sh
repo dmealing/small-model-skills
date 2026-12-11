@@ -100,6 +100,7 @@ SMOLS_CONFIG="${SMOLS_CONFIG:-$HOME/.config/small-model-skills/config}"
 : "${SMOLS_NET_PROBE_TIMEOUT:=5}"   # per-network-mount reachability cap (s); a slower mount is reported UNREACHABLE, never hangs the probe
 : "${LOAD_WARN_FACTOR:=1.5}" # 1-min load above cores*factor -> sys-diag WARN (HIGH_LOAD)
 : "${CPU_HOG_PCT:=90}"       # a single process at/above this %core -> sys-diag WARN (CPU_HOG)
+: "${CPU_HOG_EXPECT:=}"      # space-separated process names or command substrings expected to run hot (exempt from CPU_HOG and runaway-hunter RUNAWAY)
 : "${SWAP_WARN_KB:=1048576}" # swap-in-use above this (KiB) -> sys-diag WARN (MEMORY_PRESSURE)
 : "${TEMP_WARN_C:=85}"       # any CPU/GPU temp at/above this (°C) -> sys-diag WARN (THERMAL)
 : "${MEM_AVAIL_FLOOR_PCT:=5}"   # available RAM at/below this % of total -> sys-diag WARN (MEMORY_PRESSURE), never excused
@@ -148,3 +149,25 @@ smols_verdict(){ local s="$1" tag="$2"; shift 2; printf 'verdict: %s %s — %s\n
 # common on macOS, e.g. "Microsoft Teams Helper (Renderer)") into "pid,comm,colA,colB" rows,
 # without misreading embedded spaces in comm as extra columns.
 smols_ps_rows(){ awk '{n=NF; comm=$2; for(i=3;i<=n-2;i++) comm=comm" "$i; printf "%s,%s,%s,%s\n",$1,comm,$(n-1),$n}'; }
+
+# smols_cpu_hog_expected <pid> <comm> — true (0) when CPU_HOG_EXPECT is non-empty and any
+# space-separated token is a literal substring of <comm> or the process's full command line.
+# Returns 1 immediately (no /proc read) when CPU_HOG_EXPECT is blank.
+smols_cpu_hog_expected(){
+  [ -n "${CPU_HOG_EXPECT:-}" ] || return 1
+  local pid="$1" comm="$2" args="" tok
+  local -a toks=()
+  read -r -a toks <<< "$CPU_HOG_EXPECT"
+  [ "${#toks[@]}" -gt 0 ] || return 1
+  for tok in "${toks[@]}"; do
+    [ -n "$tok" ] || continue
+    [[ "$comm" == *"$tok"* ]] && return 0
+  done
+  args="$(smols_proc_args "$pid")"
+  [ -n "$args" ] || return 1
+  for tok in "${toks[@]}"; do
+    [ -n "$tok" ] || continue
+    [[ "$args" == *"$tok"* ]] && return 0
+  done
+  return 1
+}

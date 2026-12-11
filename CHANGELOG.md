@@ -12,6 +12,16 @@ All notable changes to this project are documented here. The format is based on
   that answered (`OK RESULTS` web, `OK LOCAL` library). `--brave` searches Brave web directly.
 
 ### Added
+- **`sys-diag` GPU fan speed and power draw/limit** — extends the `nvidia-smi` line in `bin/sys-diag` with
+  `fan.speed` (the GPU's commanded fan percentage) and `power.draw` / `power.limit`. Cards without a fan
+  report `[N/A]`, which is printed as-is and never fails; fan `0%` adds no verdict (zero-RPM idle is normal,
+  and the existing `THERMAL` verdict already covers overheating).
+- **`CPU_HOG_EXPECT`** (blank by default) — config key in `~/.config/small-model-skills/config`
+  (space-separated process names or command-line substrings) for processes expected to run hot, such as a
+  local model server. Matching hot processes appear labelled `expected` in `sys-diag`'s top-CPU table and
+  `runaway-hunter`'s runaway-candidates table and never raise `WARN CPU_HOG` or `WARN RUNAWAY`; unexpected
+  hot processes alongside them still alert. Shared matcher `smols_cpu_hog_expected` in `bin/lib/common.sh`.
+  Test: `test/sys-diag-gpu-and-expect-test.sh`.
 - **`web-search` reports local-library answers** — when the gateway cannot send a web search to the web and answers
   HTTP 203 with `web_skipped: true`, the results are printed and the run ends on `OK LOCAL`, naming the reason
   (`offline`, `provider_budget`, `caller_quota`, `rate_limited`), followed by the gateway's note. HTTP 203 now

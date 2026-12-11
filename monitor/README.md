@@ -102,5 +102,6 @@ return 200 locally while the internet is down, so also set `SMON_INTERNET_PROBE_
 is sent, smon fetches that URL with a 3 s timeout and, if nothing answers, runs the fallback even though the primary
 returned 200. Returns non-zero on a non-2xx answer or missing config.
 
-Probe thresholds themselves (`DISK_WARN_PCT`, `TEMP_WARN_C`, …) live in the probes' own config
-(`~/.config/small-model-skills/config`); smon does not re-implement them.
+Probe thresholds and allow-lists themselves (`DISK_WARN_PCT`, `TEMP_WARN_C`, `CPU_HOG_PCT`,
+`CPU_HOG_EXPECT`, …) live in the probes' own config (`~/.config/small-model-skills/config`,
+see `config.example`); smon does not re-implement them.
