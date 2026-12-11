@@ -253,7 +253,10 @@ Override the wrapper location with `SMOLS_BINDIR=~/bin ./install.sh` if `~/.loca
 
 ### 4. Configure for your machine
 Edit `~/.config/small-model-skills/config` (created by the installer) — gateway IP, DNS, WAN interface
-names, and your router (see `config.example`). Blank values auto-detect where possible. Nothing
+names, your router, and probe thresholds/allow-lists such as `TEMP_WARN_C`, `CPU_HOG_PCT`, and
+`CPU_HOG_EXPECT` (space-separated process names or command-line substrings expected to run hot, e.g. a
+local model server — shown labelled `expected` in `sys-diag` and `runaway-hunter` without raising
+`CPU_HOG` or `RUNAWAY`; see `config.example`). Blank values auto-detect where possible. Nothing
 host-specific lives in the repo; it all lives here.
 
 ### 5. Use it

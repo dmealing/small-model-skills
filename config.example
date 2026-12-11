@@ -91,7 +91,7 @@ LOCAL_MODEL_DEFAULT=qwen3-coder-cc # model claude-local uses with no arg. Any ca
 # --- Diagnostics tuning (ollama-doctor / runaway-hunter / freeze-forensics) ---
 OLLAMA_URL=http://localhost:11434   # ollama-doctor: local Ollama API base URL
 RUNAWAY_CPU_PCT=50                  # runaway-hunter: flag processes above this %CPU ...
-RUNAWAY_AGE_HOURS=4                 # ... AND running longer than this many hours
+RUNAWAY_AGE_HOURS=4                 # ... AND running longer than this many hours (CPU_HOG_EXPECT exempts expected hot processes)
 RUNAWAY_OFFENDERS=                  # extra comm/name patterns to always flag, space-separated (e.g. "bun pop-upgrade")
 RUNAWAY_ZOMBIE_MAX=5                # ... and WARN on zombies only once this many pile up (a lone reapable zombie is ignored)
 RUNAWAY_WEDGE_RECHECK=5             # ... re-checking wedged (Z / D-U) procs after N sec, WARNing only on ones that PERSIST (filters load churn)
@@ -108,6 +108,9 @@ FREEZE_REMOTE_LOG_CMD=              # freeze-forensics: optional command to fetc
 # DISK_CRIT_PCT=95      # disk-report FAIL (DISK_CRITICAL) at/above this %
 # LOAD_WARN_FACTOR=1.5  # sys-diag WARN (HIGH_LOAD) when 1-min load > cores * this factor
 # CPU_HOG_PCT=90        # sys-diag WARN (CPU_HOG) when a single process uses >= this %core
+# CPU_HOG_EXPECT=       # space-separated process names or command-line substrings expected to run hot
+#                       #   (e.g. a local model server). Matching hot processes are labelled "expected"
+#                       #   in sys-diag and runaway-hunter and do not raise CPU_HOG or RUNAWAY. Blank = off.
 # SWAP_WARN_KB=1048576  # sys-diag WARN (MEMORY_PRESSURE) when swap-in-use exceeds this many KiB AND available RAM is
 #                       #   <= SWAP_FLOOR_RAM_PCT (swap in use with ample RAM is not an alert)
 # TEMP_WARN_C=85        # sys-diag WARN (THERMAL) when the hottest CPU/GPU sensor is >= this °C

@@ -72,3 +72,7 @@ SMON_DIGEST_HOUR=            # hour 0-23 to push a once-daily all-probe status d
 # SMON_STATE_DIR=$HOME/.local/state/smon
 # SMON_LOG=$HOME/logs/smon.log
 # SMON_HOST=                 # label used in alert titles (default: hostname -s)
+
+# --- Probe thresholds & allow-lists (separate file) ---
+# Per-probe thresholds (CPU_HOG_PCT, CPU_HOG_EXPECT, TEMP_WARN_C, DISK_WARN_PCT, RUNAWAY_CPU_PCT, ...)
+# live in ~/.config/small-model-skills/config, not here — see config.example.

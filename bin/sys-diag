@@ -25,7 +25,32 @@ smols_sec "memory"
 printf '%s\n' "$mem" | sed 's/^/  /'
 
 smols_sec "top CPU processes"
-smols_top_procs_cpu 5 | smols_ps_rows | smols_toon procs_cpu pid,comm,cpu,mem
+if [ -n "$CPU_HOG_EXPECT" ]; then
+  top_cpu_tab="$(smols_top_procs_cpu 5 | awk '{n=NF; if(n<4) next; comm=$2; for(i=3;i<=n-2;i++) comm=comm" "$i; printf "%s\t%s\t%s\t%s\n",$1,comm,$(n-1),$n}')"
+  top_cpu_rows=""
+  any_expected=0
+  if [ -n "$top_cpu_tab" ]; then
+    while IFS=$'\t' read -r pid comm cpu mem; do
+      [ -n "$pid" ] || continue
+      cpu_int="${cpu%%.*}"
+      if [ "${cpu_int:-0}" -ge "$CPU_HOG_PCT" ] 2>/dev/null && smols_cpu_hog_expected "$pid" "$comm"; then
+        any_expected=1
+        top_cpu_rows="${top_cpu_rows}${pid},${comm//,/_},${cpu},${mem},expected"$'\n'
+      else
+        top_cpu_rows="${top_cpu_rows}${pid},${comm//,/_},${cpu},${mem},-"$'\n'
+      fi
+    done <<EOF
+$top_cpu_tab
+EOF
+  fi
+  if [ "$any_expected" = 1 ]; then
+    printf '%s' "$top_cpu_rows" | smols_toon procs_cpu pid,comm,cpu,mem,note
+  else
+    printf '%s' "$top_cpu_rows" | sed 's/,-$//' | smols_toon procs_cpu pid,comm,cpu,mem
+  fi
+else
+  smols_top_procs_cpu 5 | smols_ps_rows | smols_toon procs_cpu pid,comm,cpu,mem
+fi
 
 smols_sec "top memory processes"
 smols_top_procs_mem 5 | smols_ps_rows | smols_toon procs_mem pid,comm,mem,cpu
@@ -44,8 +69,25 @@ else
   echo "  (lm-sensors not installed)"
 fi
 if have nvidia-smi; then
-  smols_line "gpu util/mem/temp" "$(nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader 2>/dev/null | head -1)"
-  gtemp="$(nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader,nounits 2>/dev/null | sort -n | tail -1)"
+  # fan.speed is the GPU's commanded fan percentage (not measured RPM); cards without a fan
+  # report "[N/A]" and zero-RPM idle cards report "0 %". Never fail on "[N/A]" and add no
+  # verdict for fan 0% — the THERMAL verdict below already covers overheating.
+  graw="$(nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu,fan.speed,power.draw,power.limit --format=csv,noheader 2>/dev/null | head -1)"
+  if [ -n "$graw" ]; then
+    gline="$(printf '%s\n' "$graw" | awk -F'[[:space:]]*,[[:space:]]*' '{
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", $NF)
+      if (NF >= 7) {
+        t = ($4 ~ /^[0-9]+(\.[0-9]+)?$/ ? $4 "°C" : $4)
+        printf "util %s, mem %s / %s, %s, fan(cmd) %s, pwr %s / %s\n", $1, $2, $3, t, $5, $6, $7
+      } else {
+        print
+      }
+    }')"
+    smols_line "gpu" "$gline"
+  fi
+  gtemp="$(nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader,nounits 2>/dev/null \
+    | awk '/^[[:space:]]*[0-9]+[[:space:]]*$/{gsub(/[[:space:]]/,""); print}' | sort -n | tail -1)"
   [ -n "$gtemp" ] && { [ -z "$tmax" ] || [ "$gtemp" -gt "$tmax" ] 2>/dev/null; } && tmax="$gtemp"
 fi
 
@@ -68,8 +110,30 @@ if smols_work_enabled; then
     [ -z "$(_work_rows cpu 'orphan|other')" ] && load_excused=1
     [ -z "$(_work_rows mem 'orphan|other')" ] && swap_excused=1
   fi
-  # CPU_HOG judges only processes that are NOT expected work.
-  hi="$(printf '%s\n' "$work" | awk -F, 'NF>=5 && $5!="expected"{v=int($3); if(v>m)m=v} END{print m+0}')"
+  # CPU_HOG judges only processes that are neither expected workload nor CPU_HOG_EXPECT.
+  hi=0
+  while IFS=, read -r pid comm cpu _ class; do
+    [ -n "$pid" ] || continue
+    [ "$class" = expected ] && continue
+    cpu_int="${cpu%%.*}"
+    [ "${cpu_int:-0}" -ge "$CPU_HOG_PCT" ] 2>/dev/null || continue
+    smols_cpu_hog_expected "$pid" "$comm" && continue
+    [ "$cpu_int" -gt "$hi" ] && hi="$cpu_int"
+  done <<EOF
+$work
+EOF
+elif [ -n "$CPU_HOG_EXPECT" ]; then
+  hi=0
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    read -r pid _ cpu _ comm <<<"$line"
+    cpu_int="${cpu%%.*}"
+    [ "${cpu_int:-0}" -ge "$CPU_HOG_PCT" ] 2>/dev/null || continue
+    smols_cpu_hog_expected "$pid" "$comm" && continue
+    [ "$cpu_int" -gt "$hi" ] && hi="$cpu_int"
+  done <<EOF
+$(smols_procs_snapshot)
+EOF
 else
   hi=$(smols_top_cpu_pct | awk '{print $1}' | cut -d. -f1)
 fi
