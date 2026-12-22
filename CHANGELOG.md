@@ -79,8 +79,8 @@ All notable changes to this project are documented here. The format is based on
   systemd manager. Only checked while the expected-workload rule is on. `WORKLOAD_DAEMON_REGEX` names build
   daemons that detach by design (kept-warm compiler/build servers): they count as expected work and are not
   orphans merely for being re-parented.
-- **`sys-diag` memory floor and `OOM_KILL` (WARN)**, never excused by expected work and checked before any load
-  rule: `MEMORY_PRESSURE` when available RAM is at/below `MEM_AVAIL_FLOOR_PCT` (5) or free swap at/below
+- **`sys-diag` memory floors and `OOM_KILL`**, never excused by expected work and checked before any load
+  warning: `FAIL OVERLOAD` when available RAM is at/below `MEM_AVAIL_FLOOR_PCT` (5), `WARN MEMORY_PRESSURE` when free swap is at/below
   `SWAP_FREE_FLOOR_PCT` (10; skipped with no swap) while available RAM is also at/below `SWAP_FLOOR_RAM_PCT` (20),
   so a nearly full swap with ample RAM is not an alert (the swap-in-use rule, `SWAP_WARN_KB`, is gated on the same RAM mark), and `OOM_KILL` when the kernel OOM killer or systemd-oomd
   killed a process (including cgroup-scoped kills) in the last `OOM_WINDOW_MIN` (30) minutes (Linux journal; unknown on macOS). New backend

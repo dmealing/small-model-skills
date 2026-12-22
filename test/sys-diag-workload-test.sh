@@ -99,7 +99,7 @@ check "MEM_AVAIL_FLOOR_KB at exact floor (8 GiB == 8 GiB): OK NOMINAL" "OK NOMIN
 check "MEM_AVAIL_FLOOR_KB unset: absolute floor check is off" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work FAKE_AVAIL_KB=4194304 FAKE_AVAIL=12 FAKE_LOAD=1.0 run)"
 check "unreadable smols_mem_avail_kb (empty) does not falsely FAIL" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work MEM_AVAIL_FLOOR_KB=8388608 FAKE_AVAIL_KB='' FAKE_AVAIL=12 FAKE_LOAD=1.0 run)"
 check "both load and RAM floor breached: FAIL OVERLOAD reports both" "exceeds overload ceiling.*available RAM 4.0 GB below floor 8.0 GB" "$(WORKLOAD_ROOTS=/work FAKE_NPROC=32 FAKE_LOAD=90 MEM_AVAIL_FLOOR_KB=8388608 FAKE_AVAIL_KB=4194304 run)"
-check "FAIL OVERLOAD outranks percentage memory floor (mem_low)" "verdict: FAIL OVERLOAD" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=94 FAKE_AVAIL=3 run)"
+check "both load and percentage floor breached: FAIL OVERLOAD reports both" "exceeds overload ceiling.*only 3% of RAM available" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=94 FAKE_AVAIL=3 run)"
 proc 2399 900 180 4.0 java /work/e "java -jar gradle-daemon.jar"
 check "FAIL OVERLOAD outranks ORPHANED_WORK" "verdict: FAIL OVERLOAD" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=94 run)"
 fleet
@@ -111,16 +111,19 @@ fi
 
 echo "=== memory floor: always alerts, even under expected work ==="
 fleet
-check "available RAM under the floor" "WARN MEMORY_PRESSURE — only 3% of RAM available" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=44 FAKE_AVAIL=3 run)"
+check "available RAM under the floor" "FAIL OVERLOAD — only 3% of RAM available" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=44 FAKE_AVAIL=3 run)"
+check "available RAM at exactly the floor" "FAIL OVERLOAD — only 5% of RAM available" "$(WORKLOAD_ROOTS=/work FAKE_AVAIL=5 run)"
 check "swap nearly full with RAM under the mark" "WARN MEMORY_PRESSURE — only 4% of swap free" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=44 FAKE_SWAPFREE=4 FAKE_AVAIL=15 run)"
 check "swap nearly full with ample RAM is not an alert" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=44 FAKE_SWAPFREE=4 FAKE_AVAIL=60 run)"
 check "no swap at all (empty) is not a breach" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=44 FAKE_SWAPFREE='' run)"
-check "floor applies with no workload config too" "WARN MEMORY_PRESSURE" "$(FAKE_AVAIL=2 run)"
+check "floor applies with no workload config too" "FAIL OVERLOAD" "$(FAKE_AVAIL=2 run)"
 
 echo "=== OOM kill: always alerts ==="
 fleet
-check "an OOM kill in the window (outranks FAIL OVERLOAD too)" "WARN OOM_KILL — 2 process(es) were killed" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=94 FAKE_OOMS=2 run)"
-check "OOM outranks the memory floor" "WARN OOM_KILL" "$(WORKLOAD_ROOTS=/work FAKE_AVAIL=1 FAKE_OOMS=1 run)"
+check "an OOM kill in the window, host not overloaded" "WARN OOM_KILL — 2 process(es) were killed" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=44 FAKE_OOMS=2 run)"
+check "load overload outranks an OOM kill" "FAIL OVERLOAD" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=94 FAKE_OOMS=2 run)"
+check "memory floor outranks an OOM kill" "FAIL OVERLOAD" "$(WORKLOAD_ROOTS=/work FAKE_AVAIL=1 FAKE_OOMS=1 run)"
+check "OOM outranks the swap floor" "WARN OOM_KILL" "$(WORKLOAD_ROOTS=/work FAKE_SWAPFREE=4 FAKE_AVAIL=15 FAKE_OOMS=1 run)"
 check "OOM alerts with no workload config" "WARN OOM_KILL" "$(FAKE_OOMS=1 run)"
 
 echo "=== orphaned heavy work ==="
