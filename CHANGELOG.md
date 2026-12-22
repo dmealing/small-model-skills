@@ -80,7 +80,7 @@ All notable changes to this project are documented here. The format is based on
   daemons that detach by design (kept-warm compiler/build servers): they count as expected work and are not
   orphans merely for being re-parented.
 - **`sys-diag` hard overload (`FAIL OVERLOAD`)**, never excused by expected work: 1-min load above cores ×
-  `LOAD_OVERLOAD_FACTOR` (2.5), or above the absolute `LOAD_OVERLOAD_CEILING` when set, or available RAM below the
+  `LOAD_OVERLOAD_FACTOR` (2.5), or above the absolute `LOAD_OVERLOAD_CEILING` instead when set, or available RAM below the
   optional absolute `MEM_AVAIL_FLOOR_KB` (blank by default).
 - **`sys-diag` memory floors and `OOM_KILL`**, never excused by expected work and checked before any load
   warning: `FAIL OVERLOAD` when available RAM is at/below `MEM_AVAIL_FLOOR_PCT` (5), `WARN MEMORY_PRESSURE` when free swap is at/below
