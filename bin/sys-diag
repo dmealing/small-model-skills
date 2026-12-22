@@ -103,7 +103,7 @@ _work_rows(){ printf '%s\n' "$work" | awk -F, -v k="$1" -v r="^($2)$" -v c="$WOR
   'NF>=5 && $5 ~ r && ((k=="cpu" && $3+0>=c) || (k=="mem" && $4+0>=m))'; }
 # A load signal (HIGH_LOAD, or swap-in-use MEMORY_PRESSURE) is EXCUSED when expected work is configured, some
 # heavy expected work is running, and no heavy process of that kind is anything else. Orphans never excuse:
-# they are reported on their own below. The memory floor and OOM_KILL are never excused.
+# they are reported on their own below. Hard overload, the memory floor, and OOM_KILL are never excused.
 load_excused=0; swap_excused=0
 if smols_work_enabled; then
   if printf '%s\n' "$work" | awk -F, '$5=="expected"{f=1} END{exit !f}'; then
@@ -144,16 +144,40 @@ swapused=$(smols_swap_used_kb)
 availpct=$(smols_mem_avail_pct)
 swapfreepct=$(smols_swap_free_pct)
 ooms=$(smols_oom_kills_recent "$OOM_WINDOW_MIN")
+overload_limit=""
+if [ -n "${LOAD_OVERLOAD_CEILING//[[:space:]]/}" ]; then
+  overload_limit="$(LC_ALL=C awk -v lim="$LOAD_OVERLOAD_CEILING" 'BEGIN{if(lim ~ /^[[:space:]]*[0-9]+(\.[0-9]+)?[[:space:]]*$/ && lim+0 > 0){s=sprintf("%.6f", lim+0); sub(/\.?0+$/, "", s); print s}}')"
+elif [ -n "${LOAD_OVERLOAD_FACTOR//[[:space:]]/}" ] && [ -n "$ncpu" ]; then
+  overload_limit="$(LC_ALL=C awk -v c="$ncpu" -v f="$LOAD_OVERLOAD_FACTOR" 'BEGIN{if(c ~ /^[0-9]+$/ && f ~ /^[[:space:]]*[0-9]+(\.[0-9]+)?[[:space:]]*$/ && c+0 > 0 && f+0 > 0){s=sprintf("%.6f", c*f); sub(/\.?0+$/, "", s); print s}}')"
+fi
+overload_reasons=""
+if [ -n "$load1" ] && [ -n "$overload_limit" ] \
+   && LC_ALL=C awk -v l="$load1" -v lim="$overload_limit" 'BEGIN{exit !(l ~ /^[[:space:]]*[0-9]+(\.[0-9]+)?[[:space:]]*$/ && l+0 > lim+0)}'; then
+  overload_reasons="1-min load (${load1}) exceeds overload ceiling (${overload_limit}, ${ncpu} cores)"
+fi
+mem_floor_kb="${MEM_AVAIL_FLOOR_KB//[[:space:]]/}"
+if [ -n "$mem_floor_kb" ] && [[ "$mem_floor_kb" =~ ^[0-9]+$ ]] && [ "$mem_floor_kb" -gt 0 ]; then
+  avail_kb="$(smols_mem_avail_kb)"
+  avail_kb="${avail_kb//[[:space:]]/}"
+  if [ -n "$avail_kb" ] && [[ "$avail_kb" =~ ^[0-9]+$ ]] && [ "$avail_kb" -lt "$mem_floor_kb" ]; then
+    avail_h="$(smols_human $((10#$avail_kb * 1024)))"
+    floor_h="$(smols_human $((10#$mem_floor_kb * 1024)))"
+    overload_reasons="${overload_reasons:+$overload_reasons; }available RAM ${avail_h} below floor ${floor_h}"
+  fi
+fi
 mem_low=""
 [ -n "$availpct" ] && [ "$availpct" -le "$MEM_AVAIL_FLOOR_PCT" ] 2>/dev/null && mem_low="only ${availpct}% of RAM available (floor ${MEM_AVAIL_FLOOR_PCT}%)"
 if [ -n "$swapfreepct" ] && [ "$swapfreepct" -le "$SWAP_FREE_FLOOR_PCT" ] 2>/dev/null \
    && [ -n "$availpct" ] && [ "$availpct" -le "$SWAP_FLOOR_RAM_PCT" ] 2>/dev/null; then
   mem_low="${mem_low:+$mem_low, }only ${swapfreepct}% of swap free (floor ${SWAP_FREE_FLOOR_PCT}%) with ${availpct}% of RAM available (mark ${SWAP_FLOOR_RAM_PCT}%)"
 fi
-# Order matters: a real memory shortage outranks load, so expected work can never mask it.
+# Order matters: OOM kills and hard overload outrank everything else, so expected work can never mask them.
 if [ "${ooms:-0}" -gt 0 ] 2>/dev/null; then
   smols_verdict WARN OOM_KILL "${ooms} process(es) were killed for lack of memory in the last ${OOM_WINDOW_MIN} min -> memory ran out (see top memory processes)."
   smols_help "Check 'journalctl -k | grep -i \"out of memory\"' for what was killed; reduce concurrent workloads or add RAM/swap"
+elif [ -n "$overload_reasons" ]; then
+  smols_verdict FAIL OVERLOAD "${overload_reasons} -> machine is overloaded (expected work never excuses overload; see top CPU/memory processes)."
+  smols_help "Reduce concurrent workloads or pause/stop the heaviest CPU/memory processes above until load and available RAM recover"
 elif [ -n "$mem_low" ]; then
   smols_verdict WARN MEMORY_PRESSURE "${mem_low} -> memory is running out (see top memory processes)."
   smols_help "Close or restart the top memory process above, or reduce concurrent workloads before the OOM killer acts"

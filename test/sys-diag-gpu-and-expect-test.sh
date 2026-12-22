@@ -22,6 +22,7 @@ smols_loadavg(){ echo "${FAKE_LOAD:-1.00}"; }
 smols_meminfo(){ echo "Mem: fake"; }
 smols_swap_used_kb(){ echo "${FAKE_SWAPUSED_KB:-0}"; }
 smols_mem_avail_pct(){ echo "${FAKE_AVAIL:-60}"; }
+smols_mem_avail_kb(){ echo "${FAKE_AVAIL_KB-33554432}"; }
 smols_swap_free_pct(){ echo "${FAKE_SWAPFREE:-90}"; }
 smols_oom_kills_recent(){ echo "${FAKE_OOMS:-0}"; }
 smols_procs_snapshot(){ cat "$FAKE_FIX/procs"; }
@@ -181,11 +182,13 @@ proc 3100 1000 95.0 1.0 rogue-job /srv/u "rogue-job"
 out="$(WORKLOAD_ROOTS=/work CPU_HOG_EXPECT="model-srv" run_sys)"
 check "combined with WORKLOAD_ROOTS: unexpected hog still raises CPU_HOG" "verdict: WARN CPU_HOG — one process is using ~95%" "$(v "$out")"
 
-# HIGH_LOAD still fires when system-wide load exceeds cores * factor
+# HIGH_LOAD still fires when system-wide load exceeds cores * factor (below overload ceiling)
 reset_procs
 proc 3000 1000 245.5 18.2 model-srv /srv/llm "/opt/local-llm/bin/model-srv --port 8080"
-out="$(CPU_HOG_EXPECT="model-srv" FAKE_LOAD=94 run_sys)"
+out="$(CPU_HOG_EXPECT="model-srv" FAKE_LOAD=44 run_sys)"
 check "CPU_HOG_EXPECT does not mask system-wide HIGH_LOAD" "verdict: WARN HIGH_LOAD" "$(v "$out")"
+out="$(CPU_HOG_EXPECT="model-srv" FAKE_LOAD=94 run_sys)"
+check "CPU_HOG_EXPECT does not mask system-wide FAIL OVERLOAD" "verdict: FAIL OVERLOAD" "$(v "$out")"
 
 # Multi-word comm (e.g. macOS) still matches and renders cleanly
 reset_procs

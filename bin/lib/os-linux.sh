@@ -14,6 +14,8 @@ smols_top_cpu_pct(){ ps -eo %cpu --sort=-%cpu --no-headers 2>/dev/null | head -1
 # smols_mem_avail_pct — RAM still available for new work, as an integer % of total. MemAvailable
 # already counts reclaimable page cache, so this is the honest "is RAM running out?" number.
 smols_mem_avail_pct(){ awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} END{if(t>0) printf "%d\n", a*100/t}' /proc/meminfo 2>/dev/null; }
+# smols_mem_avail_kb — available RAM in KiB (MemAvailable from /proc/meminfo). Empty if unreadable.
+smols_mem_avail_kb(){ awk '/^MemAvailable:/ && $2 ~ /^[0-9]+$/ {print $2; exit}' /proc/meminfo 2>/dev/null; }
 # smols_swap_free_pct — free swap as an integer % of swap total. Empty when the host has no swap.
 smols_swap_free_pct(){ awk '/^SwapTotal:/{t=$2} /^SwapFree:/{f=$2} END{if(t>0) printf "%d\n", f*100/t}' /proc/meminfo 2>/dev/null; }
 # smols_oom_kills_recent <minutes> — count of processes killed for lack of memory in the last N minutes,

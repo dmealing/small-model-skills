@@ -44,6 +44,14 @@ smols_mem_avail_pct(){
   eval "$(vm_stat 2>/dev/null | awk -F'[: .]+' '/Pages free/{print "free_p="$(NF-1)} /Pages inactive/{print "inactive_p="$(NF-1)}')"
   echo $(( (${free_p:-0} + ${inactive_p:-0}) * pagesize * 100 / total_b ))
 }
+# smols_mem_avail_kb — approximate available RAM in KiB (free + inactive pages). Empty if unreadable.
+smols_mem_avail_kb(){
+  local pagesize free_p="" inactive_p=""
+  pagesize=$(sysctl -n hw.pagesize 2>/dev/null); pagesize=${pagesize:-4096}
+  eval "$(vm_stat 2>/dev/null | awk -F'[: .]+' '/Pages free/{print "free_p="$(NF-1)} /Pages inactive/{print "inactive_p="$(NF-1)}')"
+  [ -n "$free_p" ] || [ -n "$inactive_p" ] || return 0
+  echo $(( (${free_p:-0} + ${inactive_p:-0}) * pagesize / 1024 ))
+}
 # "total = 4096.00M  used = 3040.56M  free = 1055.44M" -> free/total as an integer %. Empty with no swap.
 smols_swap_free_pct(){
   sysctl -n vm.swapusage 2>/dev/null | awk '{for(i=1;i<=NF;i++){v=$(i+2); gsub(/M$/,"",v); if($i=="total")t=v; if($i=="free")f=v}}

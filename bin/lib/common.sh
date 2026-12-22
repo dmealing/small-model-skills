@@ -47,6 +47,9 @@ else
   echo "common.sh: no os-$SMOLS_OS.sh backend (unsupported OS: $(uname -s 2>/dev/null))" >&2
   exit 1
 fi
+if ! declare -F smols_mem_avail_kb >/dev/null 2>&1; then
+  smols_mem_avail_kb(){ awk '/^MemAvailable:/ && $2 ~ /^[0-9]+$/ {print $2; exit}' /proc/meminfo 2>/dev/null; }
+fi
 
 # --- load user config (host-specific values live here, never in the repo) ---
 SMOLS_CONFIG="${SMOLS_CONFIG:-$HOME/.config/small-model-skills/config}"
@@ -99,17 +102,21 @@ SMOLS_CONFIG="${SMOLS_CONFIG:-$HOME/.config/small-model-skills/config}"
 : "${SMOLS_NET_FSTYPES:=cifs smb3 smbfs nfs nfs4 fuse.sshfs afpfs}"   # fs types treated as "network"
 : "${SMOLS_NET_PROBE_TIMEOUT:=5}"   # per-network-mount reachability cap (s); a slower mount is reported UNREACHABLE, never hangs the probe
 : "${LOAD_WARN_FACTOR:=1.5}" # 1-min load above cores*factor -> sys-diag WARN (HIGH_LOAD)
+: "${LOAD_OVERLOAD_FACTOR:=2.5}" # 1-min load above cores*factor -> sys-diag FAIL (OVERLOAD), never excused
+: "${LOAD_OVERLOAD_CEILING:=}"   # optional absolute 1-min load ceiling (overrides cores*LOAD_OVERLOAD_FACTOR when non-empty)
 : "${CPU_HOG_PCT:=90}"       # a single process at/above this %core -> sys-diag WARN (CPU_HOG)
 : "${CPU_HOG_EXPECT:=}"      # space-separated process names or command substrings expected to run hot (exempt from CPU_HOG and runaway-hunter RUNAWAY)
 : "${SWAP_WARN_KB:=1048576}" # swap-in-use above this (KiB) -> sys-diag WARN (MEMORY_PRESSURE)
 : "${TEMP_WARN_C:=85}"       # any CPU/GPU temp at/above this (°C) -> sys-diag WARN (THERMAL)
 : "${MEM_AVAIL_FLOOR_PCT:=5}"   # available RAM at/below this % of total -> sys-diag WARN (MEMORY_PRESSURE), never excused
+: "${MEM_AVAIL_FLOOR_KB:=}"     # optional absolute available-RAM floor in KiB (e.g. 8388608 for 8 GiB) -> sys-diag FAIL (OVERLOAD), never excused
 : "${SWAP_FREE_FLOOR_PCT:=10}"  # free swap at/below this % of swap total, AND available RAM at/below SWAP_FLOOR_RAM_PCT -> same WARN (no swap = skipped)
 : "${SWAP_FLOOR_RAM_PCT:=20}"   # available-RAM mark (% of total) that must also be breached for the swap floor to count
 : "${OOM_WINDOW_MIN:=30}"       # any OOM kill (kernel or systemd-oomd) in this many minutes -> sys-diag WARN (OOM_KILL)
 # Expected heavy work (off by default). When either list is set, a CPU-heavy or memory-heavy process that runs
 # under one of these roots, or whose command line (or an ancestor's) matches the regex, is expected work: it
-# alone no longer raises HIGH_LOAD / CPU_HOG / swap MEMORY_PRESSURE. The memory floor and OOM_KILL still fire.
+# alone no longer raises HIGH_LOAD / CPU_HOG / swap MEMORY_PRESSURE. Hard overload (LOAD_OVERLOAD_* /
+# MEM_AVAIL_FLOOR_KB), the memory floor, and OOM_KILL still fire and are never excused.
 : "${WORKLOAD_ROOTS:=}"         # space-separated directories, e.g. where build/test checkouts live
 : "${WORKLOAD_REGEX:=}"         # extended regex matched against each process's (and ancestors') command line
 : "${WORKLOAD_OWNER_REGEX:=}"   # optional: an expected process with no ancestor matching this is ORPHANED_WORK
