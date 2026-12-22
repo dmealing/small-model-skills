@@ -253,11 +253,13 @@ Override the wrapper location with `SMOLS_BINDIR=~/bin ./install.sh` if `~/.loca
 
 ### 4. Configure for your machine
 Edit `~/.config/small-model-skills/config` (created by the installer) — gateway IP, DNS, WAN interface
-names, your router, and probe thresholds/allow-lists such as `TEMP_WARN_C`, `CPU_HOG_PCT`, and
+names, your router, and probe thresholds/allow-lists such as `TEMP_WARN_C`, `CPU_HOG_PCT`,
 `CPU_HOG_EXPECT` (space-separated process names or command-line substrings expected to run hot, e.g. a
 local model server — shown labelled `expected` in `sys-diag` and `runaway-hunter` without raising
-`CPU_HOG` or `RUNAWAY`; see `config.example`). Blank values auto-detect where possible. Nothing
-host-specific lives in the repo; it all lives here.
+`CPU_HOG` or `RUNAWAY`), and hard overload limits (`LOAD_OVERLOAD_FACTOR`, optional absolute
+`LOAD_OVERLOAD_CEILING`, `MEM_AVAIL_FLOOR_PCT`, and optional absolute `MEM_AVAIL_FLOOR_KB`, which always trigger `FAIL OVERLOAD`
+in `sys-diag` and are never excused by `WORKLOAD_ROOTS` / `WORKLOAD_REGEX`; see `config.example`). Blank
+values auto-detect where possible. Nothing host-specific lives in the repo; it all lives here.
 
 ### 5. Use it
 ```bash

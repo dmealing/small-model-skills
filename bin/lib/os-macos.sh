@@ -37,12 +37,21 @@ smols_top_cpu_pct(){ ps -Aceo %cpu -r 2>/dev/null | tail -n +2 | head -1; }
 # --- memory floor / expected-workload helpers (sys-diag; same contract as os-linux.sh) ---
 # macOS has no MemAvailable: approximate it as free + inactive pages (inactive is reclaimable on demand).
 smols_mem_avail_pct(){
-  local pagesize total_b free_p inactive_p
+  local pagesize total_b free_p="" inactive_p=""
   pagesize=$(sysctl -n hw.pagesize 2>/dev/null); pagesize=${pagesize:-4096}
   total_b=$(sysctl -n hw.memsize 2>/dev/null)
   [ "${total_b:-0}" -gt 0 ] 2>/dev/null || return 0
   eval "$(vm_stat 2>/dev/null | awk -F'[: .]+' '/Pages free/{print "free_p="$(NF-1)} /Pages inactive/{print "inactive_p="$(NF-1)}')"
+  [ -n "$free_p" ] || [ -n "$inactive_p" ] || return 0
   echo $(( (${free_p:-0} + ${inactive_p:-0}) * pagesize * 100 / total_b ))
+}
+# smols_mem_avail_kb — approximate available RAM in KiB (free + inactive pages). Empty if unreadable.
+smols_mem_avail_kb(){
+  local pagesize free_p="" inactive_p=""
+  pagesize=$(sysctl -n hw.pagesize 2>/dev/null); pagesize=${pagesize:-4096}
+  eval "$(vm_stat 2>/dev/null | awk -F'[: .]+' '/Pages free/{print "free_p="$(NF-1)} /Pages inactive/{print "inactive_p="$(NF-1)}')"
+  [ -n "$free_p" ] || [ -n "$inactive_p" ] || return 0
+  echo $(( (${free_p:-0} + ${inactive_p:-0}) * pagesize / 1024 ))
 }
 # "total = 4096.00M  used = 3040.56M  free = 1055.44M" -> free/total as an integer %. Empty with no swap.
 smols_swap_free_pct(){

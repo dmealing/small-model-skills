@@ -106,7 +106,9 @@ FREEZE_REMOTE_LOG_CMD=              # freeze-forensics: optional command to fetc
 # --- Verdict thresholds (the WARN/FAIL a wrapper reports; each host can tune) ---
 # DISK_WARN_PCT=85      # disk-report WARN (DISK_HIGH) at/above this % on the fullest filesystem
 # DISK_CRIT_PCT=95      # disk-report FAIL (DISK_CRITICAL) at/above this %
-# LOAD_WARN_FACTOR=1.5  # sys-diag WARN (HIGH_LOAD) when 1-min load > cores * this factor
+# LOAD_WARN_FACTOR=1.5     # sys-diag WARN (HIGH_LOAD) when 1-min load > cores * this factor
+# LOAD_OVERLOAD_FACTOR=2.5 # sys-diag FAIL (OVERLOAD) when 1-min load > cores * this factor (never excused by WORKLOAD_*)
+# LOAD_OVERLOAD_CEILING=   # optional absolute 1-min load ceiling (overrides cores * LOAD_OVERLOAD_FACTOR when non-empty)
 # CPU_HOG_PCT=90        # sys-diag WARN (CPU_HOG) when a single process uses >= this %core
 # CPU_HOG_EXPECT=       # space-separated process names or command-line substrings expected to run hot
 #                       #   (e.g. a local model server). Matching hot processes are labelled "expected"
@@ -114,8 +116,10 @@ FREEZE_REMOTE_LOG_CMD=              # freeze-forensics: optional command to fetc
 # SWAP_WARN_KB=1048576  # sys-diag WARN (MEMORY_PRESSURE) when swap-in-use exceeds this many KiB AND available RAM is
 #                       #   <= SWAP_FLOOR_RAM_PCT (swap in use with ample RAM is not an alert)
 # TEMP_WARN_C=85        # sys-diag WARN (THERMAL) when the hottest CPU/GPU sensor is >= this °C
-# MEM_AVAIL_FLOOR_PCT=5      # sys-diag WARN (MEMORY_PRESSURE) when available RAM is <= this % of total (never excused)
-# SWAP_FREE_FLOOR_PCT=10     # ...or when free swap is <= this % of swap total AND available RAM is <= SWAP_FLOOR_RAM_PCT
+# MEM_AVAIL_FLOOR_PCT=5      # sys-diag FAIL (OVERLOAD) when available RAM is <= this % of total (never excused by WORKLOAD_*)
+# MEM_AVAIL_FLOOR_KB=        # optional absolute available-RAM floor in KiB (e.g. 8388608 for 8 GiB); when available RAM
+#                            #   drops below this, sys-diag emits FAIL (OVERLOAD) (never excused by WORKLOAD_*). Blank = off.
+# SWAP_FREE_FLOOR_PCT=10     # sys-diag WARN (MEMORY_PRESSURE) when free swap is <= this % of swap total AND available RAM is <= SWAP_FLOOR_RAM_PCT
 #                            # (skipped on a host with no swap; nearly full swap with ample RAM is not an alert)
 # SWAP_FLOOR_RAM_PCT=20      # available-RAM mark (% of total) that must also be breached for the swap floor
 # OOM_WINDOW_MIN=30          # sys-diag WARN (OOM_KILL) when the kernel OOM killer or systemd-oomd killed anything in
@@ -125,7 +129,8 @@ FREEZE_REMOTE_LOG_CMD=              # freeze-forensics: optional command to fetc
 # heavy load from the work it is MEANT to run is not a fault. A CPU- or memory-heavy process is "expected" when it
 # (or any ancestor) has its working directory under a WORKLOAD_ROOTS directory, or a command line matching
 # WORKLOAD_REGEX. When every heavy process is expected, HIGH_LOAD / CPU_HOG / swap-in-use MEMORY_PRESSURE stay
-# quiet; the memory floor and OOM_KILL above still fire, and an expected process with no live owner is reported
+# quiet; hard overload (LOAD_OVERLOAD_FACTOR / LOAD_OVERLOAD_CEILING and MEM_AVAIL_FLOOR_PCT / MEM_AVAIL_FLOOR_KB),
+# the swap floor, and OOM_KILL above still fire and are never excused, and an expected process with no live owner is reported
 # as WARN ORPHANED_WORK. Example values only; set your own:
 # WORKLOAD_ROOTS="/srv/build /var/lib/ci-runner/_work"   # space-separated directories (no spaces inside a path)
 # WORKLOAD_REGEX='Runner\.Worker|pytest|vitest|gradle'  # extended regex over each process's command line

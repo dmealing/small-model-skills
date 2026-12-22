@@ -5,7 +5,7 @@
 set -uo pipefail
 REPO="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 
-TMP="$(mktemp -d /tmp/sys-diag-test.XXXXXX)"
+TMP="$(mktemp -d "${DEV_SCRATCH:-${TMPDIR:-/tmp}}/sys-diag-test.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 cp -R "$REPO/bin" "$TMP/bin"
 FIX="$TMP/fix"; mkdir -p "$FIX" "$TMP/stub"
@@ -19,6 +19,7 @@ smols_loadavg(){ echo "${FAKE_LOAD:-1.00}"; }
 smols_meminfo(){ echo "Mem: fake"; }
 smols_swap_used_kb(){ echo "${FAKE_SWAPUSED_KB:-0}"; }
 smols_mem_avail_pct(){ echo "${FAKE_AVAIL:-60}"; }
+smols_mem_avail_kb(){ echo "${FAKE_AVAIL_KB-33554432}"; }
 smols_swap_free_pct(){ echo "${FAKE_SWAPFREE:-90}"; }
 smols_oom_kills_recent(){ echo "${FAKE_OOMS:-0}"; }
 smols_procs_snapshot(){ cat "$FAKE_FIX/procs"; }
@@ -54,12 +55,12 @@ check(){ local desc="$1" exp="$2" act="$3"
   if printf '%s' "$act" | grep -q -- "$exp"; then echo "  ✓ $desc"; PASS=$((PASS+1))
   else echo "  ✗ $desc — expected '$exp', got: $act"; FAIL=$((FAIL+1)); fi; }
 
-echo "=== fleet load (load 94 on 24 cores, 4 heavy builds) ==="
+echo "=== fleet load (load 44 on 24 cores — 1.83x, below 2.5x overload ceiling, 4 heavy builds) ==="
 fleet
-check "no workload config: HIGH_LOAD as before" "WARN HIGH_LOAD" "$(FAKE_LOAD=94 run)"
-check "workload roots configured + healthy memory: no alert" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=94 run)"
-check "OK prose says the load is expected work" "all expected work" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=94 run)"
-check "regex instead of roots also excuses it" "OK NOMINAL" "$(WORKLOAD_REGEX='java|dotnet test|bun test' FAKE_LOAD=94 run)"
+check "no workload config: HIGH_LOAD as before" "WARN HIGH_LOAD" "$(FAKE_LOAD=44 run)"
+check "workload roots configured + healthy memory: no alert" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=44 run)"
+check "OK prose says the load is expected work" "all expected work" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=44 run)"
+check "regex instead of roots also excuses it" "OK NOMINAL" "$(WORKLOAD_REGEX='java|dotnet test|bun test' FAKE_LOAD=44 run)"
 reset_procs
 proc 2104 2000 20 14.0 java /work/e "java -Xmx16g IntegrationTests"   # memory-heavy, CPU-light
 check "heavy swap without workload config: MEMORY_PRESSURE as before" "WARN MEMORY_PRESSURE — heavy swap" "$(FAKE_AVAIL=15 FAKE_SWAPUSED_KB=25000000 run)"
@@ -72,32 +73,63 @@ check "heavy swap with an unexpected memory hog: MEMORY_PRESSURE" "WARN MEMORY_P
 echo "=== expected work is inherited from an ancestor ==="
 fleet
 proc 2200 2100 150 1.0 javac /tmp/x "javac Foo.java"   # child of a build: cwd outside /work, still expected
-check "child of expected work is expected" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=94 run)"
+check "child of expected work is expected" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=44 run)"
 
 echo "=== an unexpected hog alongside expected work still alerts ==="
 fleet
 proc 3000 1000 99 0.5 miner /srv/u "miner --all-cores"
-check "unexpected heavy process: load not excused" "WARN HIGH_LOAD" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=94 run)"
+check "unexpected heavy process: load not excused" "WARN HIGH_LOAD" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=44 run)"
 check "unexpected hog at normal load: CPU_HOG" "WARN CPU_HOG — one process is using ~99%" "$(WORKLOAD_ROOTS=/work run)"
+
+echo "=== hard overload: never excused by expected work ==="
+fleet
+check "load > 2.5x cores (81 on 32 cores) with WORKLOAD_ROOTS: FAIL OVERLOAD" "verdict: FAIL OVERLOAD" "$(WORKLOAD_ROOTS=/work FAKE_NPROC=32 FAKE_LOAD=81 run)"
+check "load > 2.5x cores prose states expected work never excuses overload" "expected work never excuses overload" "$(WORKLOAD_ROOTS=/work FAKE_NPROC=32 FAKE_LOAD=81 run)"
+check "load > 2.5x cores (94 on 24 cores) with WORKLOAD_ROOTS: FAIL OVERLOAD" "verdict: FAIL OVERLOAD" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=94 run)"
+check "load > 2.5x cores with WORKLOAD_REGEX: FAIL OVERLOAD" "verdict: FAIL OVERLOAD" "$(WORKLOAD_REGEX='java|dotnet test|bun test' FAKE_NPROC=32 FAKE_LOAD=81 run)"
+check "load at exact 2.5x ceiling (80.0 on 32 cores) with WORKLOAD_ROOTS: still excused" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work FAKE_NPROC=32 FAKE_LOAD=80.0 run)"
+check "load just above 2.5x ceiling (80.1 on 32 cores) with WORKLOAD_ROOTS: FAIL OVERLOAD" "verdict: FAIL OVERLOAD" "$(WORKLOAD_ROOTS=/work FAKE_NPROC=32 FAKE_LOAD=80.1 run)"
+check "load below overload ceiling (1.8x = 57.6 on 32 cores) with WORKLOAD_ROOTS: OK NOMINAL" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work FAKE_NPROC=32 FAKE_LOAD=57.6 run)"
+check "explicit LOAD_OVERLOAD_CEILING (40) lowers ceiling: FAIL OVERLOAD at 45" "verdict: FAIL OVERLOAD" "$(WORKLOAD_ROOTS=/work FAKE_NPROC=32 LOAD_OVERLOAD_CEILING=40 FAKE_LOAD=45 run)"
+check "explicit LOAD_OVERLOAD_CEILING (100) raises ceiling: OK NOMINAL at 90" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work FAKE_NPROC=32 LOAD_OVERLOAD_CEILING=100 FAKE_LOAD=90 run)"
+check "overload applies with no workload config too" "verdict: FAIL OVERLOAD" "$(FAKE_NPROC=32 LOAD_OVERLOAD_CEILING=40 FAKE_LOAD=45 run)"
+check "MEM_AVAIL_FLOOR_KB breach with WORKLOAD_ROOTS and low load: FAIL OVERLOAD" "verdict: FAIL OVERLOAD — available RAM 4.0 GB below floor 8.0 GB" "$(WORKLOAD_ROOTS=/work MEM_AVAIL_FLOOR_KB=8388608 FAKE_AVAIL_KB=4194304 FAKE_AVAIL=12 FAKE_LOAD=1.0 run)"
+check "MEM_AVAIL_FLOOR_KB breach with WORKLOAD_REGEX: FAIL OVERLOAD" "verdict: FAIL OVERLOAD" "$(WORKLOAD_REGEX='java|dotnet test|bun test' MEM_AVAIL_FLOOR_KB=8388608 FAKE_AVAIL_KB=4194304 FAKE_AVAIL=12 FAKE_LOAD=1.0 run)"
+check "MEM_AVAIL_FLOOR_KB at exact floor (8 GiB == 8 GiB): OK NOMINAL" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work MEM_AVAIL_FLOOR_KB=8388608 FAKE_AVAIL_KB=8388608 FAKE_AVAIL=12 FAKE_LOAD=1.0 run)"
+check "MEM_AVAIL_FLOOR_KB unset: absolute floor check is off" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work FAKE_AVAIL_KB=4194304 FAKE_AVAIL=12 FAKE_LOAD=1.0 run)"
+check "unreadable smols_mem_avail_kb (empty) does not falsely FAIL" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work MEM_AVAIL_FLOOR_KB=8388608 FAKE_AVAIL_KB='' FAKE_AVAIL=12 FAKE_LOAD=1.0 run)"
+check "both load and RAM floor breached: FAIL OVERLOAD reports both" "exceeds overload ceiling.*available RAM 4.0 GB below floor 8.0 GB" "$(WORKLOAD_ROOTS=/work FAKE_NPROC=32 FAKE_LOAD=90 MEM_AVAIL_FLOOR_KB=8388608 FAKE_AVAIL_KB=4194304 run)"
+check "both load and percentage floor breached: FAIL OVERLOAD reports both" "exceeds overload ceiling.*only 3% of RAM available" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=94 FAKE_AVAIL=3 run)"
+proc 2399 900 180 4.0 java /work/e "java -jar gradle-daemon.jar"
+check "FAIL OVERLOAD outranks ORPHANED_WORK" "verdict: FAIL OVERLOAD" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=94 run)"
+fleet
+if SMOLS_OS=fake SMOLS_CONFIG=/dev/null FAKE_FIX="$FIX" WORKLOAD_ROOTS=/work FAKE_LOAD=94 PATH="$TMP/stub:$PATH" "$TMP/bin/sys-diag" >/dev/null 2>&1; then
+  echo "  ✓ FAIL OVERLOAD exits 0 (diagnosis ran)"; PASS=$((PASS+1))
+else
+  echo "  ✗ FAIL OVERLOAD exited non-zero"; FAIL=$((FAIL+1))
+fi
 
 echo "=== memory floor: always alerts, even under expected work ==="
 fleet
-check "available RAM under the floor" "WARN MEMORY_PRESSURE — only 3% of RAM available" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=94 FAKE_AVAIL=3 run)"
-check "swap nearly full with RAM under the mark" "WARN MEMORY_PRESSURE — only 4% of swap free" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=94 FAKE_SWAPFREE=4 FAKE_AVAIL=15 run)"
-check "swap nearly full with ample RAM is not an alert" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=94 FAKE_SWAPFREE=4 FAKE_AVAIL=60 run)"
-check "no swap at all (empty) is not a breach" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=94 FAKE_SWAPFREE='' run)"
-check "floor applies with no workload config too" "WARN MEMORY_PRESSURE" "$(FAKE_AVAIL=2 run)"
+check "available RAM under the floor" "FAIL OVERLOAD — only 3% of RAM available" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=44 FAKE_AVAIL=3 run)"
+check "available RAM at exactly the floor" "FAIL OVERLOAD — only 5% of RAM available" "$(WORKLOAD_ROOTS=/work FAKE_AVAIL=5 run)"
+check "swap nearly full with RAM under the mark" "WARN MEMORY_PRESSURE — only 4% of swap free" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=44 FAKE_SWAPFREE=4 FAKE_AVAIL=15 run)"
+check "swap nearly full with ample RAM is not an alert" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=44 FAKE_SWAPFREE=4 FAKE_AVAIL=60 run)"
+check "no swap at all (empty) is not a breach" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=44 FAKE_SWAPFREE='' run)"
+check "floor applies with no workload config too" "FAIL OVERLOAD" "$(FAKE_AVAIL=2 run)"
 
 echo "=== OOM kill: always alerts ==="
 fleet
-check "an OOM kill in the window" "WARN OOM_KILL — 2 process(es) were killed" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=94 FAKE_OOMS=2 run)"
-check "OOM outranks the memory floor" "WARN OOM_KILL" "$(WORKLOAD_ROOTS=/work FAKE_AVAIL=1 FAKE_OOMS=1 run)"
+check "an OOM kill in the window, host not overloaded" "WARN OOM_KILL — 2 process(es) were killed" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=44 FAKE_OOMS=2 run)"
+check "load overload outranks an OOM kill" "FAIL OVERLOAD" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=94 FAKE_OOMS=2 run)"
+check "memory floor outranks an OOM kill" "FAIL OVERLOAD" "$(WORKLOAD_ROOTS=/work FAKE_AVAIL=1 FAKE_OOMS=1 run)"
+check "OOM outranks the swap floor" "WARN OOM_KILL" "$(WORKLOAD_ROOTS=/work FAKE_SWAPFREE=4 FAKE_AVAIL=15 FAKE_OOMS=1 run)"
 check "OOM alerts with no workload config" "WARN OOM_KILL" "$(FAKE_OOMS=1 run)"
 
 echo "=== orphaned heavy work ==="
 fleet
 proc 2300 900 180 4.0 java /work/e "java -jar gradle-daemon.jar"   # re-parented to the systemd manager
-check "expected work re-parented to systemd: ORPHANED_WORK" "WARN ORPHANED_WORK — pid 2300 (java)" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=94 run)"
+check "expected work re-parented to systemd: ORPHANED_WORK" "WARN ORPHANED_WORK — pid 2300 (java)" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=44 run)"
 fleet
 proc 2301 1 90 1.0 node "/work/gone (deleted)" "node build.js"
 check "expected work re-parented to init: ORPHANED_WORK" "pid 2301 (node)" "$(WORKLOAD_ROOTS=/work run)"
@@ -105,17 +137,23 @@ fleet
 proc 2302 2000 90 1.0 node "/work/gone (deleted)" "node build.js"
 check "expected work whose checkout was deleted: ORPHANED_WORK" "pid 2302 (node)" "$(WORKLOAD_ROOTS=/work run)"
 fleet
-check "owner regex matches a live ancestor: no orphan" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work WORKLOAD_OWNER_REGEX='agent-cli' FAKE_LOAD=94 run)"
-check "owner regex matches no ancestor: ORPHANED_WORK" "WARN ORPHANED_WORK" "$(WORKLOAD_ROOTS=/work WORKLOAD_OWNER_REGEX='some-other-owner' FAKE_LOAD=94 run)"
+check "owner regex matches a live ancestor: no orphan" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work WORKLOAD_OWNER_REGEX='agent-cli' FAKE_LOAD=44 run)"
+check "owner regex matches no ancestor: ORPHANED_WORK" "WARN ORPHANED_WORK" "$(WORKLOAD_ROOTS=/work WORKLOAD_OWNER_REGEX='some-other-owner' FAKE_LOAD=44 run)"
 fleet
 proc 2400 900 150 4.0 java /srv/u/.cache/kotlin/daemon "java -cp x.jar org.example.KotlinCompileDaemon"
-check "detached build daemon matching WORKLOAD_DAEMON_REGEX: expected, not orphaned" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work WORKLOAD_DAEMON_REGEX='CompileDaemon' FAKE_LOAD=94 run)"
-check "same daemon unconfigured: an unexpected heavy process" "WARN HIGH_LOAD" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=94 run)"
+check "detached build daemon matching WORKLOAD_DAEMON_REGEX: expected, not orphaned" "OK NOMINAL" "$(WORKLOAD_ROOTS=/work WORKLOAD_DAEMON_REGEX='CompileDaemon' FAKE_LOAD=44 run)"
+check "same daemon unconfigured: an unexpected heavy process" "WARN HIGH_LOAD" "$(WORKLOAD_ROOTS=/work FAKE_LOAD=44 run)"
 proc 2401 900 120 1.0 node "/work/gone (deleted)" "node CompileDaemon"
-check "daemon whose working directory was deleted: still ORPHANED_WORK" "pid 2401 (node)" "$(WORKLOAD_ROOTS=/work WORKLOAD_DAEMON_REGEX='CompileDaemon' FAKE_LOAD=94 run)"
+check "daemon whose working directory was deleted: still ORPHANED_WORK" "pid 2401 (node)" "$(WORKLOAD_ROOTS=/work WORKLOAD_DAEMON_REGEX='CompileDaemon' FAKE_LOAD=44 run)"
 fleet
 proc 2300 900 180 4.0 java /work/e "java -jar gradle-daemon.jar"
-check "orphan check is off with no workload config" "WARN HIGH_LOAD" "$(FAKE_LOAD=94 run)"
+check "orphan check is off with no workload config" "WARN HIGH_LOAD" "$(FAKE_LOAD=44 run)"
+
+if [ -r /proc/meminfo ]; then
+  echo "=== smols_mem_avail_kb reads /proc/meminfo on Linux ==="
+  real_avail_kb="$(bash -c '. "$1/bin/lib/common.sh"; smols_mem_avail_kb' _ "$TMP")"
+  check "smols_mem_avail_kb prints positive integer KiB" "^[1-9][0-9]*$" "$real_avail_kb"
+fi
 
 echo "=== smols_oom_kills_recent counts kernel, cgroup and systemd-oomd kills (stub journal) ==="
 cat > "$TMP/stub/journalctl" <<'EOS'

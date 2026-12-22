@@ -88,7 +88,7 @@ The verdict `STATUS` is independent of the process exit code:
 <a name="6-worked-example"></a>
 ## 6. Worked example
 
-`sys-diag` (system load/memory/thermal probe) emits tags including `CPU_HOG`, `HIGH_LOAD`,
+`sys-diag` (system load/memory/thermal probe) emits tags including `OVERLOAD`, `CPU_HOG`, `HIGH_LOAD`,
 `MEMORY_PRESSURE`, `OOM_KILL`, `ORPHANED_WORK`, `THERMAL`, `NOMINAL`, and `PROBE_FAILED`. A concrete sample line:
 
 ```
