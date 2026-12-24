@@ -126,6 +126,19 @@ n=0; for f in "$DATA"/bin/*; do [ -f "$f" ] || continue; ln -sf "$f" "$BINDIR/$(
 if [ -x "$DATA/monitor/bin/smon" ]; then ln -sf "$DATA/monitor/bin/smon" "$BINDIR/smon"; n=$((n+1)); fi
 echo "linked $n commands into $BINDIR"
 
+# Retired: the web-search wrapper and skill (search-axi replaces them). Remove what an earlier install left, and
+# only that: cc-home's link to the global skill, or a skill directory holding nothing but a SKILL.md this repo shipped.
+# cc-home is this installer's own view, so that link goes whatever the global skill now is.
+l="$CC_HOME/skills/web-search"
+if [ -L "$l" ] && [ "$(readlink "$l")" = "$SKILLS/web-search" ]; then rm -f "$l"; fi
+for d in "$SKILLS/web-search" "$CC_HOME/skills/web-search"; do
+  { [ -d "$d" ] && [ ! -L "$d" ] && [ "$(ls -A "$d")" = SKILL.md ]; } || continue
+  case "$(cksum < "$d/SKILL.md")" in  # every released version of the skill
+    "2201476138 8793"|"720018076 6423"|"415168803 6181"|"554217017 3192"|"119985921 1410"|"1483407024 1698")
+      rm -rf "${d:?}" ;;
+  esac
+done
+
 # 3. install skills. cc-home always holds ONLY these skills (curated view for claude-local, whose small
 # model's tool-selection degrades as the skill count grows). The SCOPE decides whether they ALSO live in
 # ~/.claude/skills for normal sessions. rm each dest first: 'cp -a src dest' nests when dest already exists
@@ -133,14 +146,15 @@ echo "linked $n commands into $BINDIR"
 if compgen -G "$SRC/skills/*/" >/dev/null; then
   mkdir -p "$CC_HOME/skills"
   # SMOLS_GLOBAL_SKILLS (env, else the config line): skills that install like global scope even in local scope,
-  # e.g. web-search, which normal sessions need too. Read as one plain line; the config is not sourced here.
+  # e.g. disk-report, if normal sessions should have it too. Read as one plain line; the config is not sourced here.
   GLOBAL_SKILLS="${SMOLS_GLOBAL_SKILLS-}"
   if [ -z "${SMOLS_GLOBAL_SKILLS+set}" ] && [ -f "$CFG" ]; then
     GLOBAL_SKILLS="$(sed -n 's/^SMOLS_GLOBAL_SKILLS=//p' "$CFG" | tail -n1 | sed 's/[[:space:]]*#.*//; s/^["'\'']//; s/["'\'']$//')"
   fi
+  forced_global=""
   for d in "$SRC"/skills/*/; do
     n="$(basename "$d")"
-    case " $GLOBAL_SKILLS " in *" $n "*) skill_scope=global ;; *) skill_scope="$SCOPE" ;; esac
+    case " $GLOBAL_SKILLS " in *" $n "*) skill_scope=global; forced_global="$forced_global $n" ;; *) skill_scope="$SCOPE" ;; esac
     if [ "$skill_scope" = local ]; then
       # local: the real copy lives in cc-home; scrub the global dir so a normal `claude` won't load it.
       rm -rf "${SKILLS:?}/$n"
@@ -153,7 +167,7 @@ if compgen -G "$SRC/skills/*/" >/dev/null; then
   done
   mkdir -p "$CC_HOME"; printf '%s' "$SCOPE" > "$SCOPE_FILE"   # remember the scope for future bare re-runs
   echo "installed skills [scope=$SCOPE]: $(ls "$SRC/skills" | tr '\n' ' ')"
-  if [ "$SCOPE" = local ] && [ -n "$GLOBAL_SKILLS" ]; then echo "  also in $SKILLS (SMOLS_GLOBAL_SKILLS): $GLOBAL_SKILLS"; fi
+  if [ "$SCOPE" = local ] && [ -n "$forced_global" ]; then echo "  also in $SKILLS (SMOLS_GLOBAL_SKILLS):$forced_global"; fi
   # Seed a credential-free, MCP-free minimal .claude.json so Claude Code doesn't re-prompt onboarding/theme
   # in this separate config home. Do NOT copy ~/.claude.json wholesale: it carries oauthAccount (credentials),
   # mcpServers (cloud servers curated/offline mode must not start), and projects (per-project trust/history).

@@ -26,17 +26,18 @@ check(){ # desc, expected, actual
 echo "install.sh settings overlay"
 install
 check "no overlay: plain copy" "$(jq -S . "$H/.claude/settings.json")" "$(jq -S . "$S")"
-check "web-search skill installed in cc-home" "yes" "$([ -f "$CFGD/cc-home/skills/web-search/SKILL.md" ] && echo yes)"
-check "local scope: web-search kept out of ~/.claude/skills" "no" "$([ -e "$H/.claude/skills/web-search" ] && echo yes || echo no)"
-echo 'SMOLS_GLOBAL_SKILLS="web-search"   # all sessions' >> "$CFGD/config"
+check "disk-report skill installed in cc-home" "yes" "$([ -f "$CFGD/cc-home/skills/disk-report/SKILL.md" ] && echo yes)"
+check "local scope: disk-report kept out of ~/.claude/skills" "no" "$([ -e "$H/.claude/skills/disk-report" ] && echo yes || echo no)"
+echo 'SMOLS_GLOBAL_SKILLS="disk-report no-such-skill"   # all sessions' >> "$CFGD/config"
 install
-check "SMOLS_GLOBAL_SKILLS: real copy in ~/.claude/skills" "yes" "$([ -f "$H/.claude/skills/web-search/SKILL.md" ] && [ ! -L "$H/.claude/skills/web-search" ] && echo yes)"
-check "SMOLS_GLOBAL_SKILLS: cc-home symlinks to it" "$H/.claude/skills/web-search" "$(readlink "$CFGD/cc-home/skills/web-search")"
-check "SMOLS_GLOBAL_SKILLS: other skills stay local" "no" "$([ -e "$H/.claude/skills/disk-report" ] && echo yes || echo no)"
+check "SMOLS_GLOBAL_SKILLS: only shipped skills reported" "disk-report" "$(sed -n 's/.*(SMOLS_GLOBAL_SKILLS): //p' "$TMP/out")"
+check "SMOLS_GLOBAL_SKILLS: real copy in ~/.claude/skills" "yes" "$([ -f "$H/.claude/skills/disk-report/SKILL.md" ] && [ ! -L "$H/.claude/skills/disk-report" ] && echo yes)"
+check "SMOLS_GLOBAL_SKILLS: cc-home symlinks to it" "$H/.claude/skills/disk-report" "$(readlink "$CFGD/cc-home/skills/disk-report")"
+check "SMOLS_GLOBAL_SKILLS: other skills stay local" "no" "$([ -e "$H/.claude/skills/file-search" ] && echo yes || echo no)"
 check "SMOLS_GLOBAL_SKILLS: scope stays local" "local" "$(cat "$CFGD/cc-home/.skills-scope")"
 sed -i '/^SMOLS_GLOBAL_SKILLS=/d' "$CFGD/config"
 install
-check "SMOLS_GLOBAL_SKILLS removed: scrubbed again" "no/yes" "$([ -e "$H/.claude/skills/web-search" ] && echo yes || echo no)/$([ -d "$CFGD/cc-home/skills/web-search" ] && [ ! -L "$CFGD/cc-home/skills/web-search" ] && echo yes)"
+check "SMOLS_GLOBAL_SKILLS removed: scrubbed again" "no/yes" "$([ -e "$H/.claude/skills/disk-report" ] && echo yes || echo no)/$([ -d "$CFGD/cc-home/skills/disk-report" ] && [ ! -L "$CFGD/cc-home/skills/disk-report" ] && echo yes)"
 
 cp "$REPO/settings.overlay.example.json" "$CFGD/settings.overlay.json"
 jq '. + {model: null, env: {B: "2"}}' "$CFGD/settings.overlay.json" > "$TMP/ov" && mv "$TMP/ov" "$CFGD/settings.overlay.json"
@@ -57,6 +58,25 @@ install
 check "bad overlay warns" "yes" "$(grep -q 'settings overlay failed' "$TMP/out" && echo yes)"
 check "bad overlay leaves the plain copy" "$(jq -S . "$H/.claude/settings.json")" "$(jq -S . "$S")"
 check "no temp files left" "0" "$(find "$CFGD/cc-home" -maxdepth 1 -name '.settings.json.*' | wc -l | tr -d ' ')"
+
+# upgrade from an install that had the retired web-search wrapper and skill
+G="$H/.claude/skills/web-search"; C="$CFGD/cc-home/skills/web-search"
+present(){ [ -e "$1" ] || [ -L "$1" ] && echo yes || echo no; }
+ln -sfn "$G" "$C"
+install
+check "upgrade: stale cc-home web-search link removed" "no" "$(present "$C")"
+# the oldest and newest shipped copies are recognised from history when this checkout has it
+for rev in dd3df99 4929f03; do
+  git -C "$REPO" cat-file -e "$rev:skills/web-search/SKILL.md" 2>/dev/null || continue
+  mkdir -p "$G" "$C"
+  git -C "$REPO" show "$rev:skills/web-search/SKILL.md" > "$G/SKILL.md"; cp "$G/SKILL.md" "$C/SKILL.md"
+  install
+  check "upgrade: skill copy shipped at $rev removed" "no/no" "$(present "$G")/$(present "$C")"
+done
+mkdir -p "$G"; echo 'my own skill' > "$G/SKILL.md"
+echo 'my own script' > "$TMP/mine"; ln -sfn "$TMP/mine" "$H/bin/web-search"
+install
+check "upgrade: a user's own web-search skill and command are kept" "yes/yes" "$(present "$G/SKILL.md")/$(present "$H/bin/web-search")"
 
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
