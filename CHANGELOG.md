@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Removed
+- **`web-search` wrapper and skill** — retired with no shim; `search-axi` replaces them. The `WEB_SEARCH_*` config
+  keys are no longer read, and `test/web-search-test.sh` is gone. `install.sh` removes the command link and the
+  unmodified skill copies an earlier install left; your own files of that name are kept. The `web-search` entries
+  below are history.
+
 ### Changed
 - **`web-search` looks in the offline library first** — a plain search goes to the gateway's `/v1/lookup`, and to
   Brave web when the gateway refuses the lookup (403/404) or the search has an `--arg`. The verdict names the tier
