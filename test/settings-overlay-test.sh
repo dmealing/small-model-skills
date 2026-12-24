@@ -28,8 +28,9 @@ install
 check "no overlay: plain copy" "$(jq -S . "$H/.claude/settings.json")" "$(jq -S . "$S")"
 check "disk-report skill installed in cc-home" "yes" "$([ -f "$CFGD/cc-home/skills/disk-report/SKILL.md" ] && echo yes)"
 check "local scope: disk-report kept out of ~/.claude/skills" "no" "$([ -e "$H/.claude/skills/disk-report" ] && echo yes || echo no)"
-echo 'SMOLS_GLOBAL_SKILLS="disk-report"   # all sessions' >> "$CFGD/config"
+echo 'SMOLS_GLOBAL_SKILLS="disk-report no-such-skill"   # all sessions' >> "$CFGD/config"
 install
+check "SMOLS_GLOBAL_SKILLS: only shipped skills reported" "disk-report" "$(sed -n 's/.*(SMOLS_GLOBAL_SKILLS): //p' "$TMP/out")"
 check "SMOLS_GLOBAL_SKILLS: real copy in ~/.claude/skills" "yes" "$([ -f "$H/.claude/skills/disk-report/SKILL.md" ] && [ ! -L "$H/.claude/skills/disk-report" ] && echo yes)"
 check "SMOLS_GLOBAL_SKILLS: cc-home symlinks to it" "$H/.claude/skills/disk-report" "$(readlink "$CFGD/cc-home/skills/disk-report")"
 check "SMOLS_GLOBAL_SKILLS: other skills stay local" "no" "$([ -e "$H/.claude/skills/file-search" ] && echo yes || echo no)"
@@ -59,14 +60,11 @@ check "bad overlay leaves the plain copy" "$(jq -S . "$H/.claude/settings.json")
 check "no temp files left" "0" "$(find "$CFGD/cc-home" -maxdepth 1 -name '.settings.json.*' | wc -l | tr -d ' ')"
 
 # upgrade from an install that had the retired web-search wrapper and skill
-DATA="$H/.local/share/small-model-skills"; G="$H/.claude/skills/web-search"; C="$CFGD/cc-home/skills/web-search"
+G="$H/.claude/skills/web-search"; C="$CFGD/cc-home/skills/web-search"
 present(){ [ -e "$1" ] || [ -L "$1" ] && echo yes || echo no; }
-mkdir -p "$DATA/bin" "$H/.claude/skills"
-: > "$DATA/bin/web-search"; ln -sf "$DATA/bin/web-search" "$H/bin/web-search"
-ln -sfn "$REPO/skills/web-search" "$G"; ln -sfn "$G" "$C"
+ln -sfn "$G" "$C"
 install
-check "upgrade: stale web-search wrapper link removed" "no" "$(present "$H/bin/web-search")"
-check "upgrade: stale web-search skill links removed" "no/no" "$(present "$G")/$(present "$C")"
+check "upgrade: stale cc-home web-search link removed" "no" "$(present "$C")"
 # the oldest and newest shipped copies are recognised from history when this checkout has it
 for rev in dd3df99 4929f03; do
   git -C "$REPO" cat-file -e "$rev:skills/web-search/SKILL.md" 2>/dev/null || continue

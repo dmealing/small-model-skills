@@ -127,18 +127,10 @@ if [ -x "$DATA/monitor/bin/smon" ]; then ln -sf "$DATA/monitor/bin/smon" "$BINDI
 echo "linked $n commands into $BINDIR"
 
 # Retired: the web-search wrapper and skill (search-axi replaces them). Remove what an earlier install left, and
-# only that: a link into this install, or a skill directory holding nothing but a SKILL.md this repo shipped.
-for l in "$BINDIR/web-search" "$SKILLS/web-search"; do
-  [ -L "$l" ] || continue
-  case "$(readlink "$l")" in
-    "$DATA/bin/web-search"|"$SRC/bin/web-search"|"$DATA/skills/web-search"*|"$SRC/skills/web-search"*) rm -f "$l" ;;
-  esac
-done
-# cc-home is this installer's own view, so its link to the global skill goes whatever it now points at.
+# only that: cc-home's link to the global skill, or a skill directory holding nothing but a SKILL.md this repo shipped.
+# cc-home is this installer's own view, so that link goes whatever the global skill now is.
 l="$CC_HOME/skills/web-search"
-if [ -L "$l" ]; then
-  case "$(readlink "$l")" in "$SKILLS/web-search"|"$SRC/skills/web-search"*) rm -f "$l" ;; esac
-fi
+if [ -L "$l" ] && [ "$(readlink "$l")" = "$SKILLS/web-search" ]; then rm -f "$l"; fi
 for d in "$SKILLS/web-search" "$CC_HOME/skills/web-search"; do
   { [ -d "$d" ] && [ ! -L "$d" ] && [ "$(ls -A "$d")" = SKILL.md ]; } || continue
   case "$(cksum < "$d/SKILL.md")" in  # every released version of the skill
@@ -159,9 +151,10 @@ if compgen -G "$SRC/skills/*/" >/dev/null; then
   if [ -z "${SMOLS_GLOBAL_SKILLS+set}" ] && [ -f "$CFG" ]; then
     GLOBAL_SKILLS="$(sed -n 's/^SMOLS_GLOBAL_SKILLS=//p' "$CFG" | tail -n1 | sed 's/[[:space:]]*#.*//; s/^["'\'']//; s/["'\'']$//')"
   fi
+  forced_global=""
   for d in "$SRC"/skills/*/; do
     n="$(basename "$d")"
-    case " $GLOBAL_SKILLS " in *" $n "*) skill_scope=global ;; *) skill_scope="$SCOPE" ;; esac
+    case " $GLOBAL_SKILLS " in *" $n "*) skill_scope=global; forced_global="$forced_global $n" ;; *) skill_scope="$SCOPE" ;; esac
     if [ "$skill_scope" = local ]; then
       # local: the real copy lives in cc-home; scrub the global dir so a normal `claude` won't load it.
       rm -rf "${SKILLS:?}/$n"
@@ -174,7 +167,7 @@ if compgen -G "$SRC/skills/*/" >/dev/null; then
   done
   mkdir -p "$CC_HOME"; printf '%s' "$SCOPE" > "$SCOPE_FILE"   # remember the scope for future bare re-runs
   echo "installed skills [scope=$SCOPE]: $(ls "$SRC/skills" | tr '\n' ' ')"
-  if [ "$SCOPE" = local ] && [ -n "$GLOBAL_SKILLS" ]; then echo "  also in $SKILLS (SMOLS_GLOBAL_SKILLS): $GLOBAL_SKILLS"; fi
+  if [ "$SCOPE" = local ] && [ -n "$forced_global" ]; then echo "  also in $SKILLS (SMOLS_GLOBAL_SKILLS):$forced_global"; fi
   # Seed a credential-free, MCP-free minimal .claude.json so Claude Code doesn't re-prompt onboarding/theme
   # in this separate config home. Do NOT copy ~/.claude.json wholesale: it carries oauthAccount (credentials),
   # mcpServers (cloud servers curated/offline mode must not start), and projects (per-project trust/history).

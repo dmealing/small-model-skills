@@ -1,6 +1,6 @@
 # Validation runs this repository's own test scripts; no AI testing agent.
 commands:
-  test: bash -c 'set -euo pipefail; for t in test/*-test.sh; do bash "$t"; done'
+  test: bash -c 'set -euo pipefail; for t in test/*-test.sh monitor/test/*-test.sh; do bash "$t"; done'
 test:
   live_evidence: false
 pr:
