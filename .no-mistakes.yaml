@@ -1,6 +1,7 @@
 # Validation runs this repository's own test scripts; no AI testing agent.
 commands:
   test: bash -c 'set -euo pipefail; for t in test/*-test.sh monitor/test/*-test.sh; do bash "$t"; done'
+  lint: 'git diff --name-only --diff-filter=ACMR origin/main...HEAD | while IFS= read -r f; do case "$f" in *.sh) printf "%s\0" "$f" ;; *) [ -f "$f" ] && head -n 1 "$f" 2>/dev/null | grep -qE "^#!.*(ba|da)?sh([[:space:]]|$)" && printf "%s\0" "$f" ;; esac; done | xargs -0 -r shellcheck && git diff --name-only -z --diff-filter=ACMR origin/main...HEAD -- "*.py" | xargs -0 -r ruff check'
 test:
   live_evidence: false
 pr:
