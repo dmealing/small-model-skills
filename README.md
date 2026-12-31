@@ -336,5 +336,7 @@ codes) are being adopted from **[AXI — Agent eXperience Interface](https://axi
 **[Kun Chen](https://x.com/kunchenguid)** ([github.com/kunchenguid](https://github.com/kunchenguid)).
 Credit to him for the standard.
 
+Using small-model-skills? [Tell us what you're building](https://github.com/dmealing/small-model-skills/issues/new), and star the project if it helps you.
+
 ## License
 MIT — see `LICENSE`.
